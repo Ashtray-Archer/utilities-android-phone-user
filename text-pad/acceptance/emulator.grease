@@ -1,0 +1,35 @@
+#!/usr/bin/env grease
+set -eu -o pipefail
+
+if (len(ARGV) !== 3) {
+  echo 'Usage: emulator.grease ABSOLUTE_CANDIDATES EXPECTED_API ABSOLUTE_RECEIPT_DIRECTORY' >&2
+  exit 2
+}
+var candidates = ARGV[0]
+var expected_api = ARGV[1]
+var evidence = ARGV[2]
+if (candidates[0] !== '/' or evidence[0] !== '/') { exit 2 }
+
+mkdir -p "$evidence"
+var api = $(adb shell getprop ro.build.version.sdk | tr -d '\r')
+var emulator = $(adb shell getprop ro.kernel.qemu | tr -d '\r')
+if (api !== expected_api or emulator !== '1') {
+  echo 'The expected Android emulator is unavailable.' >&2
+  exit 1
+}
+var target_package = 'org.isomorphisms.txtpad'
+var observer = 'org.isomorphisms.txtpad.observer/.NoteObserver'
+adb install -r "$candidates/txtpad-test.apk"
+adb install -r -t "$candidates/txtpad-observer.apk"
+
+# Android's pretty printer hides the status code when the observer returns
+# a "stream" field. Keep raw receipts and ignore transport CR on comparison.
+adb shell am instrument -w -r -e mode write "$observer" | tee "$evidence/write.txt"
+tr -d '\r' < "$evidence/write.txt" | grep -Fx 'INSTRUMENTATION_RESULT: stream=PASS IME input committed; Save published exact UTF-8 bytes'
+tr -d '\r' < "$evidence/write.txt" | grep -Fx 'INSTRUMENTATION_CODE: -1'
+
+adb shell am force-stop "$target_package"
+adb install -r "$candidates/txtpad-test.apk"
+adb shell am instrument -w -r -e mode reopen "$observer" | tee "$evidence/reopen.txt"
+tr -d '\r' < "$evidence/reopen.txt" | grep -Fx 'INSTRUMENTATION_RESULT: stream=PASS visible Unicode note restored after process restart'
+tr -d '\r' < "$evidence/reopen.txt" | grep -Fx 'INSTRUMENTATION_CODE: -1'
