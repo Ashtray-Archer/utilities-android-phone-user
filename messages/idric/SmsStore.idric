@@ -1,0 +1,61 @@
+module SmsStore
+
+public export
+choice sms_box one_of
+  inbox
+  sent
+  draft
+  outbox
+  failed
+  queued
+  unknown Integer
+
+public export
+record SmsRow where
+  constructor MakeSmsRow
+  row_id : Integer
+  address : Text
+  body : Text
+  date_ms : Integer
+  box : sms_box
+  read : Bool
+  status : Integer
+
+public export
+choice sms_store_failure one_of
+  permission_denied
+  provider_unavailable
+  rows_out_of_order
+
+public export
+choice sms_cursor_step one_of
+  next_sms SmsRow
+  sms_end
+  sms_failure sms_store_failure
+
+public export
+record SmsCursor where
+  constructor MakeSmsCursor
+  read_next : IO sms_cursor_step
+
+export
+sms_content_uri : Text
+sms_content_uri = "content://sms"
+
+export
+sms_projection : List Text
+sms_projection = ["_id", "address", "body", "date", "type", "read", "status"]
+
+export
+sms_sort_order : Text
+sms_sort_order = "date DESC, _id DESC"
+
+export
+box_from_provider_type : Integer → sms_box
+box_from_provider_type 1 = inbox
+box_from_provider_type 2 = sent
+box_from_provider_type 3 = draft
+box_from_provider_type 4 = outbox
+box_from_provider_type 5 = failed
+box_from_provider_type 6 = queued
+box_from_provider_type code = unknown code

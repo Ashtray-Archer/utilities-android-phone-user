@@ -1,0 +1,121 @@
+module SmsSearchContract
+
+import Data.IORef
+import Data.List
+import SmsSearch
+import SmsStore
+import System
+
+expect : Text → Bool → IO ()
+expect name True = pure ()
+expect name False = do
+  putStrLn ("SMS search contract failed: " ++ name)
+  exitFailure
+
+expect_complete : Text → List Integer → search_outcome → IO ()
+expect_complete name expected (search_complete rows) =
+  expect name (map row_id rows ≟ expected)
+expect_complete name expected _ = expect name False
+
+fixture_cursor : List sms_cursor_step → IO SmsCursor
+fixture_cursor fixture = do
+  pending ← newIORef fixture
+  pure $ MakeSmsCursor $ do
+    steps ← readIORef pending
+    case steps of
+      [] ⇒ pure sms_end
+      step :: rest ⇒ do
+        writeIORef pending rest
+        pure step
+
+matches : List sms_cursor_step
+matches =
+  [ next_sms (MakeSmsRow 12 "5550101" "Meet λ under the bridge" 100 inbox True 0)
+  , next_sms (MakeSmsRow 11 "5550102" "Meet λ under the bridge" 100 sent True 0)
+  , next_sms (MakeSmsRow 10 "5550101" "A different message" 90 inbox False 0)
+  ]
+
+exact_search : IO ()
+exact_search = do
+  cursor ← fixture_cursor matches
+  result ← find_recent_sms "λ under" 10 20 (pure False) cursor
+  expect_complete "ordered ties and duplicate bodies" [12, 11] result
+  cursor ← fixture_cursor matches
+  result ← find_recent_sms "missing" 10 20 (pure False) cursor
+  expect_complete "no match" [] result
+  cursor ← fixture_cursor (take 2 matches ++ [sms_failure provider_unavailable])
+  result ← find_recent_sms "λ under" 2 20 (pure False) cursor
+  expect_complete "limit stops before later rows" [12, 11] result
+
+explicit_failures : IO ()
+explicit_failures = do
+  cursor ← fixture_cursor (reverse matches)
+  result ← find_recent_sms "λ under" 10 20 (pure False) cursor
+  case result of
+    store_failure rows_out_of_order ⇒ pure ()
+    _ ⇒ expect "reject out-of-order rows" False
+
+  let denied = MakeSmsCursor (pure (sms_failure permission_denied))
+  result ← find_recent_sms "λ under" 10 20 (pure False) denied
+  case result of
+    store_failure permission_denied ⇒ pure ()
+    _ ⇒ expect "permission denial differs from no match" False
+
+  let unavailable = MakeSmsCursor (pure (sms_failure provider_unavailable))
+  result ← find_recent_sms "λ under" 10 20 (pure False) unavailable
+  case result of
+    store_failure provider_unavailable ⇒ pure ()
+    _ ⇒ expect "source unavailable differs from no match" False
+
+  result ← find_recent_sms "λ under" 0 20 (pure False) unavailable
+  expect_complete "zero result limit makes no provider read" [] result
+
+  result ← find_recent_sms "" 10 20 (pure False) unavailable
+  case result of
+    empty_query ⇒ pure ()
+    _ ⇒ expect "empty query rejects before touching the provider" False
+
+  cursor ← fixture_cursor matches
+  result ← find_recent_sms "λ under" 10 1 (pure False) cursor
+  case result of
+    scan_budget_reached rows ⇒ expect "budget exhausted with bounded partial result"
+                                      (map row_id rows ≟ [12])
+    _ ⇒ expect "budget exhausted with bounded partial result" False
+
+cancel_between_rows : IO ()
+cancel_between_rows = do
+  checks ← newIORef False
+  let should_cancel = do
+        after_first_row ← readIORef checks
+        writeIORef checks True
+        pure after_first_row
+  cursor ← fixture_cursor [ make_first_match, sms_failure provider_unavailable ]
+  result ← find_recent_sms "λ" 10 20 should_cancel cursor
+  case result of
+    search_cancelled ⇒ pure ()
+    _ ⇒ expect "cancel before consuming the second row" False
+  where
+    make_first_match : sms_cursor_step
+    make_first_match = next_sms (MakeSmsRow 1 "5550101" "λ" 100 inbox True 0)
+
+character_contract : IO ()
+character_contract = do
+  expect "multiline literal" (body_contains_verbatim_utf8 "a\n\tb" "prefix a\n\tb suffix")
+  expect "non-ASCII substring" (body_contains_verbatim_utf8 "→ ℝ" "λ → ℝ")
+  expect "supplementary characters and ZWJ" (body_contains_verbatim_utf8 "👩‍🔧" "repair 👩‍🔧 today")
+  expect "case remains literal" (not (body_contains_verbatim_utf8 "Meet" "meet here"))
+  expect "canonically equivalent bytes are distinct"
+         (not (body_contains_verbatim_utf8 "é" "é"))
+  expect "overlap finds a match" (body_contains_verbatim_utf8 "ana" "banana")
+  expect "mismatch after repeated prefix" (not (body_contains_verbatim_utf8 "aaaaab" "aaaaaaaaaaaaaaaa"))
+  expect "empty body" (not (body_contains_verbatim_utf8 "a" ""))
+  expect "empty query" (not (body_contains_verbatim_utf8 "" "a"))
+  expect "query longer than body" (not (body_contains_verbatim_utf8 "longer" "short"))
+
+main : IO ()
+main = do
+  character_contract
+  exact_search
+  explicit_failures
+  cancel_between_rows
+  putStrLn "SMS search contract passed"
