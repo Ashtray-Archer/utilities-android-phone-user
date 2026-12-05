@@ -45,8 +45,12 @@ jobs:
         run: sdkmanager 'platforms;android-34' 'build-tools;35.0.0'
       - name: Build the pinned Grease runtime
         uses: isomorphisms/fastchat/.github/actions/pinned-grease@b43061a9fe4b580ffb5ce513d11847e15dd048a0
-      - name: Install the pinned Grease launcher
-        run: install -m 755 grease-manifest/bin/grease grease/_bin/cxx-asan/grease
+      - name: Install the Grease launcher beside its verified engine
+        run: |
+          printf '%s\n' '#!/bin/sh' \
+            'self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' \
+            'exec "$self_dir/ysh" "$@"' > grease/_bin/cxx-asan/grease
+          chmod 755 grease/_bin/cxx-asan/grease
       - name: Download the pinned DEX assembler
         run: curl --fail --location --retry 3 https://github.com/baksmali/smali/releases/download/3.0.10/smali-3.0.10-fat-release.jar --output "$RUNNER_TEMP/txtpad-smali.jar"
       - name: Assemble and package the exact candidate
