@@ -1,0 +1,55 @@
+#!/usr/bin/env grease
+set -eu -o pipefail
+if (len(ARGV) !== 4) {
+  echo 'usage: grease build.grease ABS_SDK ABS_SMALI_JAR ABS_TEST_KEY ABS_NEW_OUTPUT' >&2
+  exit 2
+}
+for path in (ARGV) {
+  if (path[0] !== '/') {
+    echo 'Txtpad build requires absolute input and output paths.' >&2
+    exit 2
+  }
+}
+var source = $(realpath -- "$(dirname -- "$0")")
+var sdk = ARGV[0]
+var smali = ARGV[1]
+var key = ARGV[2]
+var output = ARGV[3]
+var tools = "$sdk/build-tools/35.0.0"
+var android = "$sdk/platforms/android-34/android.jar"
+var signer = 'de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9'
+test -f "$android"
+test ! -e "$output"
+printf '32fa0e88a6c397b3922201adf5f3e534fbaed5a663c71d0c558c3ddce0af844a  %s\n' "$smali" | sha256sum -c -
+keytool -exportcert -keystore "$key" -storetype PKCS12 -storepass wegert-debug \
+  -alias wegert-debug | sha256sum | grep -q "^$signer "
+mkdir -p "$output/app" "$output/observer"
+
+package() {
+  name=$1
+  archive="$output/$name"
+  zip -j -X -q "$archive/base.apk" "$archive/classes.dex"
+  "$tools/zipalign" -f 4 "$archive/base.apk" "$archive/aligned.apk"
+  "$tools/apksigner" sign --ks "$key" --ks-key-alias wegert-debug \
+    --ks-pass pass:wegert-debug --key-pass pass:wegert-debug \
+    --out "$output/txtpad-$name.apk" "$archive/aligned.apk"
+  "$tools/apksigner" verify --verbose --print-certs "$output/txtpad-$name.apk" \
+    > "$archive/signer.txt"
+  grep -Fx "Signer #1 certificate SHA-256 digest: $signer" "$archive/signer.txt"
+  "$tools/dexdump" -c "$archive/classes.dex" > "$archive/dex-integrity.txt"
+}
+
+java -jar "$smali" assemble --api 26 "$source/android/smali" -o "$output/app/classes.dex"
+"$tools/aapt2" compile --dir "$source/android/res" -o "$output/app/resources.zip"
+"$tools/aapt2" link -I "$android" --manifest "$source/android/AndroidManifest.xml" \
+  -o "$output/app/base.apk" "$output/app/resources.zip"
+package app
+mv "$output/txtpad-app.apk" "$output/txtpad-test.apk"
+if test -f "$output/txtpad-app.apk.idsig"; then
+  mv "$output/txtpad-app.apk.idsig" "$output/txtpad-test.apk.idsig"
+fi
+java -jar "$smali" assemble --api 26 "$source/acceptance/smali" -o "$output/observer/classes.dex"
+"$tools/aapt2" link -I "$android" --manifest "$source/acceptance/AndroidManifest.xml" \
+  -o "$output/observer/base.apk"
+package observer
+sha256sum "$output/txtpad-test.apk" "$output/txtpad-observer.apk" > "$output/apk-sha256.txt"

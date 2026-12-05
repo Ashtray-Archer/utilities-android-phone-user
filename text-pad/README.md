@@ -1,5 +1,7 @@
 # txtpad / text-pad
 
+[The first-note app](BUILD.md) opens one plain-text note, saves it privately, and exports a standalone copy. The August product notes below include later stories.
+
 This is the product note for a small, free, ad-free, phone-only plain-text editor. The screenshots below are references supplied during the August 25, 2026 discussion. They are evidence about useful pieces, not specifications to copy wholesale.
 
 ## Design center
