@@ -1,0 +1,48 @@
+name: SMS search contract
+
+on:
+  pull_request:
+    paths:
+      - 'messages/**'
+      - '.github/workflows/sms-search-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'messages/**'
+      - '.github/workflows/sms-search-contract.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  search-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: isomorphisms/Idric
+          ref: b2f4c2488d0aa55cd947535eb9b61ff0e6bba963
+          path: idric-compiler
+          persist-credentials: false
+
+      - name: Build pinned Idriç compiler
+        run: idric-compiler/edric bootstrap
+
+      - name: Run the literal-search contract
+        working-directory: messages/idric
+        shell: sh
+        run: |
+          compiler_root="$GITHUB_WORKSPACE/idric-compiler"
+          export PATH="$compiler_root/.tools/bin:$PATH"
+          bootstrap="$compiler_root/bootstrap-build/idris2-0.8.0"
+          export IDRIS2_PATH="$bootstrap/prelude-0.8.0:$bootstrap/base-0.8.0"
+          export IDRIS2_DATA="$bootstrap/support"
+          export IDRIS2_LIBS="$bootstrap/lib"
+          "$compiler_root/build/exec/idris2" --cg chez -o sms-search-contract SmsSearchContract.idric
+          ./build/exec/sms-search-contract
