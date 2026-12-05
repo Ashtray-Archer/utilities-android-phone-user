@@ -11,8 +11,8 @@ choice sms_box one_of
   unknown Integer
 
 public export
-record sms_row where
-  constructor make_sms_row
+record SmsRow where
+  constructor MakeSmsRow
   row_id : Integer
   address : Text
   body : Text
@@ -29,13 +29,13 @@ choice sms_store_failure one_of
 
 public export
 choice sms_cursor_step one_of
-  next_sms sms_row
+  next_sms SmsRow
   sms_end
   sms_failure sms_store_failure
 
 public export
-record sms_cursor where
-  constructor make_sms_cursor
+record SmsCursor where
+  constructor MakeSmsCursor
   read_next : IO sms_cursor_step
 
 export

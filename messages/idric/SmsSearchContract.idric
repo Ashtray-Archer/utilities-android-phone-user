@@ -1,6 +1,7 @@
 module SmsSearchContract
 
 import Data.IORef
+import Data.List
 import SmsSearch
 import SmsStore
 import System
@@ -16,10 +17,10 @@ expect_complete name expected (search_complete rows) =
   expect name (map row_id rows ≟ expected)
 expect_complete name expected _ = expect name False
 
-fixture_cursor : List sms_cursor_step → IO sms_cursor
+fixture_cursor : List sms_cursor_step → IO SmsCursor
 fixture_cursor fixture = do
   pending ← newIORef fixture
-  pure $ make_sms_cursor $ do
+  pure $ MakeSmsCursor $ do
     steps ← readIORef pending
     case steps of
       [] ⇒ pure sms_end
@@ -29,9 +30,9 @@ fixture_cursor fixture = do
 
 matches : List sms_cursor_step
 matches =
-  [ next_sms (make_sms_row 12 "5550101" "Meet λ under the bridge" 100 inbox True 0)
-  , next_sms (make_sms_row 11 "5550102" "Meet λ under the bridge" 100 sent True 0)
-  , next_sms (make_sms_row 10 "5550101" "A different message" 90 inbox False 0)
+  [ next_sms (MakeSmsRow 12 "5550101" "Meet λ under the bridge" 100 inbox True 0)
+  , next_sms (MakeSmsRow 11 "5550102" "Meet λ under the bridge" 100 sent True 0)
+  , next_sms (MakeSmsRow 10 "5550101" "A different message" 90 inbox False 0)
   ]
 
 exact_search : IO ()
@@ -42,7 +43,7 @@ exact_search = do
   cursor ← fixture_cursor matches
   result ← find_recent_sms "missing" 10 20 (pure False) cursor
   expect_complete "no match" [] result
-  cursor ← fixture_cursor (matches ++ [sms_failure provider_unavailable])
+  cursor ← fixture_cursor (take 2 matches ++ [sms_failure provider_unavailable])
   result ← find_recent_sms "λ under" 2 20 (pure False) cursor
   expect_complete "limit stops before later rows" [12, 11] result
 
@@ -54,13 +55,21 @@ explicit_failures = do
     store_failure rows_out_of_order ⇒ pure ()
     _ ⇒ expect "reject out-of-order rows" False
 
-  let denied = make_sms_cursor (pure (sms_failure permission_denied))
+  let denied = MakeSmsCursor (pure (sms_failure permission_denied))
   result ← find_recent_sms "λ under" 10 20 (pure False) denied
   case result of
     store_failure permission_denied ⇒ pure ()
     _ ⇒ expect "permission denial differs from no match" False
 
-  let unavailable = make_sms_cursor (pure (sms_failure provider_unavailable))
+  let unavailable = MakeSmsCursor (pure (sms_failure provider_unavailable))
+  result ← find_recent_sms "λ under" 10 20 (pure False) unavailable
+  case result of
+    store_failure provider_unavailable ⇒ pure ()
+    _ ⇒ expect "source unavailable differs from no match" False
+
+  result ← find_recent_sms "λ under" 0 20 (pure False) unavailable
+  expect_complete "zero result limit makes no provider read" [] result
+
   result ← find_recent_sms "" 10 20 (pure False) unavailable
   case result of
     empty_query ⇒ pure ()
@@ -87,7 +96,7 @@ cancel_between_rows = do
     _ ⇒ expect "cancel before consuming the second row" False
   where
     make_first_match : sms_cursor_step
-    make_first_match = next_sms (make_sms_row 1 "5550101" "λ" 100 inbox True 0)
+    make_first_match = next_sms (MakeSmsRow 1 "5550101" "λ" 100 inbox True 0)
 
 character_contract : IO ()
 character_contract = do
