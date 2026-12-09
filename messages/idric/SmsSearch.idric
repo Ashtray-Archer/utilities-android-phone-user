@@ -1,0 +1,73 @@
+module SmsSearch
+
+import Data.List
+import Data.Text
+import SmsStore
+
+public export
+choice search_outcome one_of
+  empty_query
+  search_complete (List SmsRow)
+  scan_budget_reached (List SmsRow)
+  search_cancelled
+  store_failure sms_store_failure
+
+export
+find_recent_sms : (query : Text) →
+                  (result_limit : Number) →
+                  (row_budget : Number) →
+                  (cancel_requested : IO Bool) →
+                  SmsCursor →
+                  IO search_outcome
+
+literal_in : List Char → List Char → Bool
+literal_in query [] = False
+literal_in query body@(_ :: remaining) =
+  isPrefixOf query body || literal_in query remaining
+
+export
+body_contains_verbatim_utf8 : (query : Text) → (body : Text) → Bool
+body_contains_verbatim_utf8 query body =
+  case unpack query of
+    [] ⇒ False
+    literal ⇒ literal_in literal (unpack body)
+
+newest_first : SmsRow → SmsRow → Bool
+newest_first previous current =
+  previous.date_ms > current.date_ms ||
+  ((previous.date_ms ≟ current.date_ms) && previous.row_id > current.row_id)
+
+scan_recent_sms : (remaining_rows : Number) →
+                  (remaining_matches : Number) →
+                  (literal : List Char) →
+                  (cancel_requested : IO Bool) →
+                  SmsCursor →
+                  (previous : Maybe SmsRow) →
+                  (found : List SmsRow) →
+                  IO search_outcome
+scan_recent_sms remaining_rows Z literal cancel_requested cursor previous found =
+  pure (search_complete (reverse found))
+scan_recent_sms Z (S remaining_matches) literal cancel_requested cursor previous found =
+  pure (scan_budget_reached (reverse found))
+scan_recent_sms (S remaining_rows) (S remaining_matches)
+                literal cancel_requested cursor previous found = do
+  cancelled ← cancel_requested
+  if cancelled then pure search_cancelled else do
+    step ← cursor.read_next
+    case step of
+      sms_end ⇒ pure (search_complete (reverse found))
+      sms_failure reason ⇒ pure (store_failure reason)
+      next_sms row ⇒
+        if maybe True (\prior ⇒ newest_first prior row) previous
+          then
+            if literal_in literal (unpack row.body)
+              then scan_recent_sms remaining_rows remaining_matches literal
+                                   cancel_requested cursor (Just row) (row :: found)
+              else scan_recent_sms remaining_rows (S remaining_matches) literal
+                                   cancel_requested cursor (Just row) found
+          else pure (store_failure rows_out_of_order)
+
+find_recent_sms query result_limit row_budget cancel_requested cursor =
+  case unpack query of
+    [] ⇒ pure empty_query
+    literal ⇒ scan_recent_sms row_budget result_limit literal cancel_requested cursor Nothing []
