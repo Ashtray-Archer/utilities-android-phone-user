@@ -12,7 +12,7 @@ on:
       - ".github/workflows/android-hardware-native.yml"
   push:
     branches:
-      - main
+      - utilities-android-phone-user
       - hardware-sensor-namespace
     paths:
       - "hardware/**"

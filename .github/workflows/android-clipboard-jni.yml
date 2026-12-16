@@ -8,7 +8,7 @@ on:
       - '.github/workflows/ick-compilers.yml'
       - '.github/workflows/android-clipboard-jni.yml'
   push:
-    branches: [main]
+    branches: [utilities-android-phone-user]
     paths:
       - 'android-clipboard/**'
       - 'icky/**'

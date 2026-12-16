@@ -6,7 +6,7 @@ on:
       - 'math-keyboard-sample/**'
       - '.github/workflows/math-keyboard-sample.yml'
   push:
-    branches: [main]
+    branches: [utilities-android-phone-user]
     paths:
       - 'math-keyboard-sample/**'
       - '.github/workflows/math-keyboard-sample.yml'

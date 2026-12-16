@@ -8,7 +8,7 @@ on:
       - '.github/workflows/ick-compilers.yml'
       - '.github/workflows/math-characters-apk.yml'
   push:
-    branches: [main]
+    branches: [utilities-android-phone-user]
     paths:
       - 'math-characters/**'
       - 'icky/**'
