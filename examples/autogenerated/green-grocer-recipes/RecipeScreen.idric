@@ -98,7 +98,8 @@ stores_rows =
    Row "" [control "Indian grocery" ["shelf", "indian", ""]],
    Row "" [control "Shopping list" ["shop-list"], control "Recipes" ["recipes"]],
    Row "2641 Plymouth Rd" [control "Kroger · Sample shelf" ["kroger:open"]],
-   Row "2771 Plymouth Rd" [Control "Evergreen menu ↗" "platform:evergreen-menu"]]
+   Row "2771 Plymouth Rd" [Control "Evergreen menu ↗" "platform:evergreen-menu"],
+   Row "Private catalog" [control "Kroger · Reader" ["kroger:reader"]]]
 
 find_pick : Text → Text → ShoppingState → Maybe TripPick
 find_pick shop sku state = find (is_pick shop sku) state.picked_packs
@@ -296,6 +297,7 @@ activate_control token state = if not (visible_action token state)
   then { notice := "Action is no longer on this screen" } state
   else case decode_fields token of
     Right ["kroger:open"] ⇒ open_kroger state
+    Right ["kroger:reader"] ⇒ open_reader 1 state
     Right ["recipes"] ⇒ transition (go_to recipes_screen) state
     Right ["ingredients"] ⇒ transition (go_to ingredients_screen) state
     Right ["shelf", shop, section] ⇒ transition (go_to (merchant_shelf shop section)) ({ notice := "" } state)

@@ -27,10 +27,15 @@ test -s "$icu/libicu_transport.so"
 mkdir -p "$source/Network/URL"
 for module in Types HTTP URL URL/Parse URL/Types { cp "$network/Network/$module.idric" "$source/Network/$module.idric" }
 cp "$icu/src/Response.idric" "$source/"
-for module in RecipeStorage RecipeShopping RecipeText RecipeDraft KrogerTypes KrogerJson KrogerWire KrogerVisit {
+for module in RecipeStorage RecipeShopping RecipeText RecipeDraft KrogerTypes KrogerJson KrogerWire KrogerVisit KrogerExchange {
   cp "$recipes/$module.idric" "$source/"
 }
-cp "$host/KrogerPlan.idric" "$host/KrogerRead.idric" "$host/KrogerFixture.idric" "$host/KrogerTripCheck.idric" "$source/"
+var examples = "$repository/green-grocer/kroger/fixtures"
+awk -f "$repository/green-grocer/_/kroger-fixtures.awk" \
+  "$examples/stores.json" "$examples/rice.json" "$examples/staples.json" \
+  "$examples/alternate.json" "$examples/rice-detail.json" "$examples/milk-detail.json" > "$source/KrogerFixtures.idric"
+cp "$host/KrogerDemo.idric" "$host/KrogerPlan.idric" "$host/KrogerRead.idric" \
+  "$host/KrogerFixture.idric" "$host/KrogerTripCheck.idric" "$source/"
 setglobal ENV.IDRIS2_PREFIX = prefix
 setglobal ENV.IDRIS2_DATA = "$frontend/_/support"
 setglobal ENV.IDRIS2_LIBS = "$runtime:$icu"

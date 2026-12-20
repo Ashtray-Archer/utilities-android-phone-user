@@ -3,6 +3,8 @@ module KrogerRead
 import Data.List
 import Data.List1
 import Data.Text
+import KrogerDemo
+import KrogerExchange
 import KrogerJson
 import KrogerPlan
 import KrogerTypes
@@ -16,7 +18,7 @@ import System.File
 
 %unbound_implicits off
 
--- One explicit command per invocation. Only a complete projection goes to stdout.
+-- Each command publishes only a complete projection.
 -- No live secret, search string or location goes on the command line.
 export
 covering
@@ -36,6 +38,7 @@ record Registration where
 record CatalogAccess where
   constructor Authorized
   service : Registration
+  scope : Text
   bearer : Text
   started : Integer
   expires : Integer
@@ -140,6 +143,11 @@ registration ["fixture", port] =
     else pure (Left "Invalid fixture port")
 registration _ = pure (Left "Expected production, certification or fixture PORT")
 
+required_scope : catalog_query → Text
+required_scope (product_page _ _ _ _) = "product.compact"
+required_scope (product_details _ _) = "product.compact"
+required_scope _ = ""
+
 request_for : Registration → catalog_query → Maybe Text → Either Text (request, List request_header)
 request_for service operation access = do
   accept ← make_header "Accept" "application/json"
@@ -148,10 +156,9 @@ request_for service operation access = do
       url ← parse_url (service.origin ++ "/connect/oauth2/token")
       auth ← make_credential_header "Authorization" ("Basic " ++ service.basic)
       form ← make_header "Content-Type" "application/x-www-form-urlencoded"
-      let scope = case operation of
-            product_page _ _ _ _ ⇒ "&scope=product.compact"
-            product_details _ _ ⇒ "&scope=product.compact"
-            _ ⇒ ""
+      let scope = case required_scope operation of
+            "" ⇒ ""
+            value ⇒ "&scope=" ++ value
       Right (post url (http_body_from_string ("grant_type=client_credentials" ++ scope)),
              [accept, form, auth])
     Just token ⇒ do
@@ -174,20 +181,30 @@ perform (Right (message, headers)) = do
     429 ⇒ Left "Kroger request limit reached"
     status ⇒ Left ("Kroger HTTP " ++ show status))
 
+usable : CatalogAccess → Integer → Bool
+usable access now = now >= access.started && now < access.expires
+
+-- Each session is bound to a single registration. A one-shot invocation
+-- delays reading the environment until its entire input has been validated.
 covering
-authorize : List Text → catalog_query → IO (Either Text CatalogAccess)
-authorize environment lookup = do
-  Right service ← registration environment | Left reason ⇒ pure (Left reason)
+authorize : IO (Either Text Registration) → Maybe CatalogAccess → catalog_query → IO (Either Text CatalogAccess)
+authorize registered (Just cached) lookup = do
+  now ← time
+  if cached.scope ≟ required_scope lookup && usable cached now
+    then pure (Right cached)
+    else authorize registered Nothing lookup
+authorize registered Nothing lookup = do
+  Right service ← registered | Left reason ⇒ pure (Left reason)
   started ← time
   Right reply ← perform (request_for service lookup Nothing) | Left reason ⇒ pure (Left reason)
   Right (token, duration) ← pure (decode_access reply) | Left _ ⇒ pure (Left "Invalid Kroger authorization")
-  pure (Right (Authorized service token started (started + cast duration)))
+  pure (Right (Authorized service (required_scope lookup) token started (started + cast duration)))
 
 covering
 retrieve : CatalogAccess → catalog_query → IO (Either Text Text)
 retrieve access lookup = do
   now ← time
-  if now < access.started || now >= access.expires
+  if not (usable access now)
     then pure (Left "Expired Kroger authorization")
     else perform (request_for access.service lookup (Just access.bearer))
 
@@ -201,23 +218,30 @@ refresh_details access store (product :: remaining) = do
   rest ← refresh_details access store remaining
   pure (map (offers ++) rest)
 
-read_catalog environment ("refresh" :: store :: first :: others) = do
+covering
+read_session : IO (Either Text Registration) → Maybe CatalogAccess → List Text →
+               IO (Either Text (CatalogAccess, Text))
+read_session registered cached ("refresh" :: store :: first :: others) = do
   let products = first :: others
   -- Bound the number of detail GETs and reject duplicates before any HTTP.
   if not (valid_refresh store products)
     then pure (Left "Invalid store or product selection")
     else do
-      Right access ← authorize environment (product_details store first) | Left reason ⇒ pure (Left reason)
+      Right access ← authorize registered cached (product_details store first) | Left reason ⇒ pure (Left reason)
       result ← refresh_details access store products
-      pure (map encode_offers result)
-read_catalog _ ("refresh" :: _) = pure (Left "Invalid store or product selection")
-read_catalog environment fields = do
+      pure (map (\offers ⇒ (access, encode_offers offers)) result)
+read_session _ _ ("refresh" :: _) = pure (Left "Invalid store or product selection")
+read_session registered cached fields = do
   Right lookup ← pure (query fields) | Left reason ⇒ pure (Left reason)
-  Right access ← authorize environment lookup | Left reason ⇒ pure (Left reason)
+  Right access ← authorize registered cached lookup | Left reason ⇒ pure (Left reason)
   Right response ← retrieve access lookup | Left reason ⇒ pure (Left reason)
   pure (case project lookup response of
     Left _ ⇒ Left "Invalid Kroger response"
-    Right projection ⇒ Right projection)
+    Right projection ⇒ Right (access, projection))
+
+read_catalog environment fields = do
+  result ← read_session (registration environment) Nothing fields
+  pure (map snd result)
 
 -- Keep the shopper's quantities and chosen item entirely outside HTTP.
 covering
@@ -232,14 +256,73 @@ run environment ["plan", store, product, item, unit, needed, owned] = do
 run _ ("plan" :: _) = pure (Left "Expected plan, store, product, item, unit, required, owned")
 run environment fields = read_catalog environment fields
 
+diagnose : Text → IO ()
+diagnose reason = do
+  _ ← fPutStrLn stderr reason
+  fflush stderr
+
 covering
-main : IO ()
-main = do
-  environment ← getArgs
+phone_read : Maybe Registration → Maybe CatalogAccess → List Text →
+             IO (Either Text (Maybe CatalogAccess, Text))
+phone_read Nothing _ fields =
+  pure (map (\text ⇒ (Nothing, text)) (demo_catalog fields))
+phone_read (Just service) cached fields = do
+  result ← read_session (pure (Right service)) cached fields
+  pure (map (\(access, text) ⇒ (Just access, text)) result)
+
+-- Use one family of file handles for both line reads and explicit flushes.
+-- Only a new input line can start another exchange, even after a 401 or 429.
+covering
+phone_loop : Text → Maybe Registration → Maybe CatalogAccess → IO ()
+phone_loop source service cached = do
+  Right line ← fGetLine stdin | Left _ ⇒ do
+    diagnose "Cannot read phone input"
+    exitFailure
+  ended ← fEOF stdin
+  -- fGetLine uses a C string. Refuse a truncated prefix instead of treating
+  -- text before an embedded NUL as a complete command.
+  if ended && line ≟ "" then pure () else do
+    True ← pure (length line <= 762 && isSuffixOf "\n" line) | False ⇒ do
+      diagnose "Invalid phone request"
+      phone_loop source service cached
+    [command] ← pure (lines line) | _ ⇒ do
+      diagnose "Invalid phone request"
+      phone_loop source service cached
+    Right fields ← pure (reader_fields command) | Left reason ⇒ do
+      diagnose reason
+      phone_loop source service cached
+    Right (next, projection) ← phone_read service cached fields | Left reason ⇒ do
+      diagnose reason
+      phone_loop source service Nothing
+    Right reply ← pure (reader_reply source command projection) | Left reason ⇒ do
+      diagnose reason
+      phone_loop source service Nothing
+    Right () ← fPutStrLn stdout reply | Left _ ⇒ exitFailure
+    fflush stdout
+    phone_loop source service next
+
+covering
+start : List Text → IO ()
+start ["phone", "demo"] = phone_loop "demo" Nothing Nothing
+start ("phone" :: source :: args) = do
+  Right service ← registration (source :: args) | Left reason ⇒ do
+    diagnose reason
+    exitFailure
+  phone_loop source (Just service) Nothing
+start ["phone"] = do
+  diagnose "Expected phone production, certification, fixture PORT or demo"
+  exitFailure
+start environment = do
   command ← getLine
-  result ← KrogerRead.run (drop 1 environment) (forget (split (≟ '\t') command))
+  result ← KrogerRead.run environment (forget (split (≟ '\t') command))
   case result of
     Right text ⇒ putStr text
     Left reason ⇒ do
-      _ ← fPutStrLn stderr reason
+      diagnose reason
       exitFailure
+
+covering
+main : IO ()
+main = do
+  args ← getArgs
+  start (drop 1 args)

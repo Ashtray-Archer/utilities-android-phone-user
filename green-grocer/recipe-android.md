@@ -120,7 +120,7 @@ Canonical backend main remains a separate source identity.
 NDK 29.0.14206865 compiles the native SDK adapter; the checked Idriç compiler
 emits application semantics and callback DEX. Android platform/build-tools 36
 package A1/armeabi-v7a, C67/arm64-v8a and x86_64 candidates. Package
-`org.isomorphisms.greengrocer` remains stable, version code is 2, and the existing
+`org.isomorphisms.greengrocer` remains stable, version code is 3, and the existing
 public test certificate is
 `de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9`.
 Native libraries must be stored, 16 KiB ZIP-aligned and byte-identical after

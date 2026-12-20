@@ -113,6 +113,12 @@ static void render(screen *state) {
 #endif
     state->button_count = 0;
     gg_canvas_clear(&canvas, background);
+    /* The Surface extends under the system bars. Scrolling past the footer
+     * must not paint the next product into the navigation inset. */
+    if (!gg_canvas_clip(&canvas, view.x, view.y, view.width, view.height)) {
+        gg_canvas_end(&canvas);
+        return;
+    }
     float x = view.x + 16 * d, width = view.width - 32 * d;
     float y = state->body.y + 20 * d - state->scroll;
     for (size_t row = 0; row < state->view.row_count; ++row) {
@@ -152,6 +158,7 @@ static void render(screen *state) {
     if (state->platform_notice != NULL)
         gg_canvas_text(&canvas, state->platform_notice, x, footer + 26*d, 14*d, ink);
     else (void)wrapped(state, &canvas, &state->view.notice, x, footer + 26*d, width, 14);
+    gg_canvas_restore(&canvas);
     gg_canvas_end(&canvas);
 }
 
@@ -216,6 +223,9 @@ static void apply(screen *state, button pressed) {
             ? "Choose a recipe file" : "A file import is already pending";
     } else if (gg_text_is_ascii(token, "platform:recipe-keyboard")) {
         state->platform_notice = gg_recipe_input_refresh(state->engine.env, true) ? NULL : "Keyboard could not be opened";
+    } else if (gg_text_is_ascii(token, "platform:copy-reader-request")) {
+        state->platform_notice = gg_recipe_input_copy(state->engine.env, state->app->activity->clazz,
+            &state->view.rows[pressed.row].text) ? "Request copied" : "Request could not be copied";
     } else if (gg_text_is_ascii(token, "platform:paste-recipe-field")) {
         state->platform_notice = gg_recipe_input_paste(state->engine.env) ? NULL : "Clipboard text could not be pasted";
     } else {

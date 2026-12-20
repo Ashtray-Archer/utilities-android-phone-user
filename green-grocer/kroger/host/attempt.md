@@ -36,20 +36,45 @@ Keep every returned item variant in request order. Stop on the first failure
 and write nothing to stdout. Only the complete list may cross the wire.
 The shopper's item choice, quantities, pantry and recipes stay local.
 
+### Phone session
+
+Choose one source for the process. `reader_fields : Text → Either Text (List Text)`
+checks one phone request before network access. Use the
+same catalog validation and projections as one-shot mode. A session keeps
+at most one `CatalogAccess` in memory. Reuse it for consecutive requests
+with the same scope until expiry. Discard it on a scope change, clock
+rollback before the token's start or a failed read. Never retry an operation
+without a new command.
+
+The demo reads embedded fixture bodies only. It cannot acquire credentials
+or open a connection. For either path, `reader_reply : Text → Text → Text →
+Either Text Text` binds the source, original request and completed projection.
+Write one successful reply with a newline and flush it before the next
+read. Diagnostics go to stderr. End of input ends the session.
+
 ## Verification
 
 The loopback observer must check the real HTTP methods, targets, header
 values and form bytes separately from the decoded outputs. Production,
 certification and Android connections remain untested.
 
-The Grease check expects 62 HTTP requests over a loopback socket, comprising
-30 client-credential exchanges and 32 reads. The observer compares request
+The Grease check expects 79 HTTP requests over a loopback socket, comprising
+35 client-credential exchanges and 44 reads. The observer compares request
 lines, headers, body bytes and ordering. It records only fixture methods,
-targets and statuses. The check requires 20 local refusals and no output
+targets and statuses. The one-shot checks require 20 local refusals and no output
 from failed reads, including a mismatched or empty second product, a quota
 response halfway through a selection and a token expiring during the first GET.
 Search cases include a brand filter, start offsets, UTF-8, a literal plus sign,
 an ampersand, repeated spaces and an alphanumeric store ID.
+
+The phone session contributes 5 grants and 12 reads. Its first reply must
+arrive while stdin remains open. The observer expects a different bearer
+after changing scope and again after a rejected GET. The next command
+after rejection asks for a different product, so a silent retry fails the
+test. A quota error in the middle of a selection must leave no partial
+reply. Two final store requests straddle an expiry. The check compares
+every reply and diagnostic for both loopback and offline sessions against
+the expected text, including the source and exact request.
 
 ## Build and replay
 
@@ -73,10 +98,18 @@ with the absolute app repository, build output and fresh evidence directory.
 Rebuild when the checked sources change. Both scripts consume existing
 toolchains. They need no shopper account.
 
+Run [check-phone.grease](check-phone.grease) with the absolute output
+directory from `green-grocer/_/check-kroger.grease`, the reader build
+directory and a fresh evidence directory. This connects the host-compiled
+Android editor model and reader over standard input and output. It checks
+the exact four requests for rice and milk, the $6.75 preview, two separate
+one-cent price changes and a wrong ticket, source or store. It does not
+exercise Android's clipboard.
+
 ## Private use
 
-`kroger-read` takes exactly one environment name, `certification` or
-`production`. The corresponding private process variable is
+For live reads choose `certification` or `production`. The corresponding
+private process variable is
 `KROGER_CERTIFICATION_BASIC` or `KROGER_PRODUCTION_BASIC`. Its value is
 the [registered application](https://developer.kroger.com/manage/apps/register)
 credential pair encoded as Base64 of `client_id:client_secret`, without the
@@ -84,6 +117,48 @@ Basic prefix. Use separate registrations. Keep the value out of source,
 command lines, build jobs, phones and diagnostic output. The test-only
 `fixture PORT` mode uses dummy authorization at 127.0.0.1.
 
+### Copy a request from the phone
+
+Run `kroger-read phone demo` to try the complete exchange offline.
+For the registered host use `kroger-read phone certification` or
+`kroger-read phone production`. The loopback check uses
+`kroger-read phone fixture PORT`. Each mode keeps the selected source
+until the process exits. It opens no listening port.
+
+Copy the phone's request to the running reader and press Enter. Copy the
+complete single reply line back into the same phone request. Keep the
+request number supplied by the phone. The numbers below are examples.
+
+```text
+GG1 101 stores 48105
+GG1 102 search 01800605 rice
+GG1 103 refresh 01800605 0000000000210 0000000000123
+GG1 104 search 01800605 milk
+GG1 105 search 00009999 rice
+```
+
+The demo has two locations in ZIP 48105. Store `01800605` has jasmine and
+brown rice, whole milk, eggs and apples. The second store `00009999` has
+jasmine rice at a different price. Demo search matches part of a description,
+ignoring case. Refresh returns all variants of each requested product in
+request order. The demo uses the embedded JSON examples only.
+
+Each request must end with LF or CRLF. An invalid command, a failed read
+or an unterminated line produces a diagnostic on stderr without a reply.
+The session waits for another request until EOF. Registration errors at
+startup exit with failure. No session writes an application token to the
+phone. Consecutive valid requests with the same scope can reuse a grant.
+
+The reply contains a source label, the exact request and its projection.
+These checks catch a mix-up between requests. Anyone with access to the
+clipboard could still substitute a reply. Use a trusted private session,
+keep its clipboard and terminal history private and clear copied data when
+finished. A direct phone connection would need an authenticated channel.
+
+### One-shot mode
+
+Run `kroger-read certification`, `kroger-read production` or the loopback
+test command `kroger-read fixture PORT`.
 Provide one UTF-8 line on standard input. Separate fields with tabs.
 Search words may contain spaces. The client percent-encodes them.
 
@@ -125,8 +200,6 @@ before returning normally. A crash can leave temporary files behind.
 For live deployment provide an isolated memory-backed temporary directory
 mounted at that path. ICU follows GET redirects and removes authorization
 across origins. Its capture API does not expose Retry-After or final URLs.
-A deployed connection from the Android app still requires an authenticated
-private link to this host. The executable opens no public listening port.
 
 ## Shopping-session check
 

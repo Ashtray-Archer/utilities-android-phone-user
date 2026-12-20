@@ -36,6 +36,37 @@ There is no Send operation.
 Kroger picks exist only during the visit. Hardware and Indian grocery retain
 their saved list. No Kroger offer enters that list or a purchase history.
 
+## Use the reader
+
+Use a private terminal on a trusted host. Start the
+[read client](host/attempt.md#copy-a-request-from-the-phone) with
+`kroger-read phone demo` to try the exchange without an account.
+The sample shelf works without a terminal.
+
+1. In **Stores → Kroger · Reader**, enter ZIP **48105** and tap **Search**.
+2. Tap **Copy request**. Paste the line in the running reader and press
+   Enter. Copy the complete reply line. Back in the app tap **Paste reply**
+   and **Use reply**. Select **Plymouth Nixon**.
+3. Search for **rice** using the same exchange. Add two 300 g jasmine
+   rice packs. Search for **milk** and add one 1 L bottle.
+4. Tap **Review**. This time the request contains the store and both
+   product IDs. Copy it, paste the response and check the **$6.75**
+   demo subtotal. **Preview pickup** shows three packs and two UPCs.
+   Nothing is sent to a cart. A quantity change requires **Recheck**.
+
+With a registered application the private host can instead run
+`kroger-read phone certification` or `kroger-read phone production`.
+The first ZIP reply fixes the source label for the visit. Exit before
+switching sources. Never paste credentials. The clipboard can reveal
+your ZIP, searches and product choices. The app checks the request
+number, query, store and product identities. It cannot prove who copied
+the reply or when the prices were observed. Use a trusted session.
+
+Each phone search reads the first page. A reply can contain at most
+16,384 Unicode characters and 100 item rows. A failed exchange has no
+fallback to the sample shelf. A rejected reply can be replaced with
+**Paste reply** or the request recovered with **Reset**.
+
 ## Read client
 
 The [private host](host/attempt.md) can request a ZIP search, a store,
@@ -54,10 +85,10 @@ latest search. The store, product and item identify a pack. If a variant
 vanishes, a quote changes or a refresh arrives late, the old approval
 cannot authorize a preview. See the [public API notes](../kroger-api.md).
 
-The app currently feeds the decoder [local samples](fixtures). A live
-deployment still needs a registered application, an authenticated connection
-from Android to the host and verification of Kroger's live response fields.
-The host has been exercised against a local HTTP service only.
+The host has been exercised against a local HTTP service and the
+[offline demo](fixtures). Production prices, availability and UPC mapping
+need live verification. An automatic phone connection would need an
+authenticated channel to the host.
 
 The [public collection](https://www.postman.com/kroger/the-kroger-co-s-public-workspace/documentation/ki6utqb/kroger-public-apis)
 describes separate shopper authorization for adding to a cart. The

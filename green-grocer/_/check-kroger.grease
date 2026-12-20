@@ -48,5 +48,7 @@ proc check(module, marker, count) {
 check KrogerJsonChecks kroger_json_checks 16
 check KrogerInputChecks kroger_input_checks 8
 check KrogerChecks kroger_checks 27
+check KrogerExchangeChecks kroger_exchange_checks 26
+check KrogerReaderChecks kroger_reader_checks 20
 sha256sum -c --quiet "$output/inputs.sha256"
-printf '\033[32mPASS\033[0m 51 Kroger host checks, using synthetic replies\n'
+printf '\033[32mPASS\033[0m 97 Kroger host checks, using synthetic replies\n'

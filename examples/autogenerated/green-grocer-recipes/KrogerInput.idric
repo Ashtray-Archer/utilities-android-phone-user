@@ -12,13 +12,18 @@ export
 encode_query : FieldText → Text
 encode_query editing = encode_fields [editing.contents, encode_selection editing.selection]
 
+export
+reply_mode : Text → Bool
+reply_mode mode = isPrefixOf "GG1 " mode
+
 -- Search remains a single line through the host's tab-delimited request.
 -- Count code points for the limit and UTF-16 units for the Android selection.
-checked_query : FieldText → Either Text FieldText
-checked_query editing =
+checked_query : Bool → FieldText → Either Text FieldText
+checked_query reply editing =
   let characters = unpack editing.contents
-  in if length characters > 80 then Left "Use at most 80 search characters"
-     else if not (all printable characters) then Left "Enter one line without tabs"
+  in if reply && length characters > 16384 then Left "Reply too long"
+     else if not reply && length characters > 80 then Left "Use at most 80 search characters"
+     else if not (foldl (\safe, c ⇒ safe && printable c) True characters) then Left "Enter one line without tabs"
      else if not (valid_field_text editing.contents &&
                   valid_text_selection editing.contents editing.selection)
        then Left "Invalid search field"
@@ -31,15 +36,34 @@ checked_query editing =
          not (point ≟ 8232 || point ≟ 8233) -- Unicode line and paragraph separators
 
 export
-read_query : Text → Either Text FieldText
-read_query encoded = do
+read_input : Text → Text → Either Text FieldText
+read_input mode encoded = do
   [text, selection] ← decode_fields encoded | _ ⇒ Left "Invalid search field"
   selected ← decode_selection selection
-  checked_query (EditingText text selected)
+  checked_query (reply_mode mode) (EditingText text selected)
+
+export
+read_query : Text → Either Text FieldText
+read_query = read_input ""
+
+-- A terminal may include the final line break in a copy. Spaces at the
+-- end of a length-framed reply are data.
+strip_line_end : Text → Text
+strip_line_end value = case reverse (unpack value) of
+  '\n' :: '\r' :: rest ⇒ pack (reverse rest)
+  '\n' :: rest ⇒ pack (reverse rest)
+  _ ⇒ value
+
+export
+edit_input : Text → text_command → Text → Either Text Text
+edit_input mode command encoded = do
+  before ← read_input mode encoded
+  let action = case (reply_mode mode, command) of
+        (True, commit_text value _) ⇒ replace_text 0 (cast (utf16_units before.contents)) (strip_line_end value) 1
+        _ ⇒ command
+  candidate ← edit_text action before
+  map encode_query (checked_query (reply_mode mode) candidate)
 
 export
 edit_query : text_command → Text → Either Text Text
-edit_query command encoded = do
-  before ← read_query encoded
-  candidate ← edit_text command before
-  map encode_query (checked_query candidate)
+edit_query = edit_input ""

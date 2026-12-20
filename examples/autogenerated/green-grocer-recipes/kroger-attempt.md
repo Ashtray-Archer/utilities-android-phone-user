@@ -47,3 +47,28 @@ Only a complete set of location-scoped detail reads can verify a review.
   Missing, stale, duplicate or changed lines cannot produce a partial cart.
 * Back from preview and review preserves the session. Exit drops it.
   No file format for stored recipes or store lists changes.
+
+## Reader handoff
+
+The private reader can run in a terminal reached through an existing
+private session. The app has no network permission. Use the existing
+Android keyboard and explicit Paste control. Neither side reads the
+clipboard in the background. Copy only catalog requests and replies.
+Clipboard contents and source labels are untrusted.
+
+* Visit gains a reader source and a temporary list of ZIP results. The
+  sample shelf has an empty source. The reader starts without a selected
+  store or a source. Its first accepted ZIP reply fixes the source for
+  the rest of that visit. A store change drops all picks.
+* A request is one bounded line with a new number, the operation and
+  its arguments. The number starts from the Android clock for a new
+  visit and advances even when a request is cancelled. The reply field
+  starts with the request selected for copying and replacement.
+* open_reply takes the expected request and pasted text and returns
+  Either Text (Text, Text). Verify both the complete echo and the store,
+  identities, source and field bounds before applying anything. Reject
+  extra or stale rows. This detects mix-ups. It cannot authenticate a
+  sender or prove the age of a quote.
+* A selection edit or another lookup cancels approval. A complete detail
+  reply enables a local pickup preview. Never use sample rows as a fallback
+  for a reader visit. No private data is written to recipe or list files.

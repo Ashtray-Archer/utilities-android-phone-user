@@ -38,14 +38,16 @@ record Visit where
   page : Text
   off_page : List KrogerOffer
   status : catalog_status
+  reader_source : Text
+  reader_stores : List KrogerLocation
 
 export
 new_visit : KrogerLocation → Visit
-new_visit store = Visiting store 0 [] [] "" "browse" [] browsing
+new_visit store = Visiting store 0 [] [] "" "browse" [] browsing "" []
 
 export
 switch_store : KrogerLocation → Visit → Visit
-switch_store store visit = { revision := S visit.revision } (new_visit store)
+switch_store store visit = { revision := S visit.revision, reader_source := visit.reader_source } (new_visit store)
 
 -- Keep at most one observation per selected item outside the current page.
 -- Never fill missing data from the quote that the shopper originally chose.
@@ -129,9 +131,10 @@ read_status _ = Left "Invalid Kroger review status"
 
 export
 encode_visit : Visit → Text
-encode_visit visit = encode_fields ["kroger-visit-v2", encode_locations [visit.store],
+encode_visit visit = encode_fields ["kroger-visit-v3", encode_locations [visit.store],
   show visit.revision, encode_offers visit.offers, encode_fields (map describe visit.picks),
-  visit.query, visit.page, encode_offers visit.off_page, status_text visit.status]
+  visit.query, visit.page, encode_offers visit.off_page, status_text visit.status,
+  visit.reader_source, encode_locations visit.reader_stores]
   where
     describe : KrogerPick → Text
     describe pick = encode_fields [encode_offer pick.quoted, show pick.extras, pick.ingredient]
@@ -139,9 +142,10 @@ encode_visit visit = encode_fields ["kroger-visit-v2", encode_locations [visit.s
 export
 read_visit : Text → Either Text Visit
 read_visit text = do
-  ["kroger-visit-v2", store, serial, products, choices, term, page, retained, phase] ← decode_fields text
+  ["kroger-visit-v3", store, serial, products, choices, term, page, retained, phase, source, locations] ← decode_fields text
     | _ ⇒ Left "Invalid Kroger session"
   [location] ← read_locations store | _ ⇒ Left "Choose one store"
+  stores ← read_locations locations
   generation ← decode_whole serial
   offers ← read_offers location.location_id products
   other ← read_offers location.location_id retained
@@ -153,8 +157,10 @@ read_visit text = do
      length (without_page offers other) ≟ length other &&
      length (selected_rows picks other) ≟ length other &&
      all (\pick ⇒ pick.quoted.location_id ≟ location.location_id) picks &&
+     elem source ["", "pending", "demo", "fixture", "certification", "production"] &&
+     (null stores || (page ≟ "stores" && not (source ≟ ""))) &&
      elem page ["browse","stores","review","preview"]
-    then Right (Visiting location generation offers picks term page other status)
+    then Right (Visiting location generation offers picks term page other status source stores)
     else Left "Invalid Kroger selection"
   where
     read_pick : Text → Either Text KrogerPick

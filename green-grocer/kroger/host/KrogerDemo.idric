@@ -1,0 +1,43 @@
+module KrogerDemo
+
+import Data.List
+import Data.Text
+import KrogerFixtures
+import KrogerJson
+import KrogerTypes
+import KrogerWire
+
+%unbound_implicits off
+
+-- Only the embedded examples can answer a demo request. Use the same
+-- case-insensitive description search as the sample shelf on the phone.
+shelf : Text → Either Text (List KrogerOffer)
+shelf "01800605" = do
+  rice ← decode_offers "01800605" sample_rice
+  staples ← decode_offers "01800605" sample_staples
+  Right (rice ++ staples)
+shelf "00009999" = decode_offers "00009999" sample_alternate
+shelf _ = Left "No demo shelf for this store"
+
+details : Text → Text → Either Text (List KrogerOffer)
+details store product = do
+  rows ← case (store, product) of
+    ("01800605", "0000000000123") ⇒ decode_offers store sample_rice_detail
+    ("01800605", "0000000000210") ⇒ decode_offers store sample_milk_detail
+    _ ⇒ shelf store
+  case filter (\item ⇒ item.product_id ≟ product) rows of
+    [] ⇒ Left "No demo detail for this product"
+    selected ⇒ Right selected
+
+export
+demo_catalog : List Text → Either Text Text
+demo_catalog ["stores", "48105"] = map encode_locations (decode_locations sample_stores)
+demo_catalog ["stores", _] = Left "Use ZIP 48105 for the demo"
+demo_catalog ["search", store, term] = do
+  rows ← shelf store
+  let matches = \item ⇒ isInfixOf (unpack (toLower term)) (unpack (toLower item.description))
+  Right (encode_offers (filter matches rows))
+demo_catalog ("refresh" :: store :: products) = do
+  rows ← traverse (details store) products
+  Right (encode_offers (concat rows))
+demo_catalog _ = Left "Unknown demo request"

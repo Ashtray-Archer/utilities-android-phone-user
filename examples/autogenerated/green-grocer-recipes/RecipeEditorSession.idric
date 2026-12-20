@@ -161,9 +161,9 @@ decode_editor text = do
   case state.screen of
     kroger_input _ mode query ⇒ case draft of
       Just _ ⇒ Left "Recipe editing and search cannot share a keyboard"
-      Nothing ⇒ if mode ≟ "zip" || mode ≟ "term"
+      Nothing ⇒ if mode ≟ "zip" || mode ≟ "term" || reply_mode mode
         then do
-          _ ← read_query query
+          _ ← read_input mode query
           Right session
         else Left "Invalid search mode"
     _ ⇒ Right session
@@ -187,7 +187,7 @@ current_field session = case session.draft of
       Just (EditingText text selected)
     _ ⇒ Nothing
   Nothing ⇒ case session.shopping.screen of
-    kroger_input _ _ query ⇒ case read_query query of
+    kroger_input _ mode query ⇒ case read_input mode query of
       Right editing ⇒ Just editing
       Left _ ⇒ Nothing
     _ ⇒ Nothing

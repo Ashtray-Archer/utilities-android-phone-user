@@ -9,6 +9,7 @@ import RecipeDraft
 import RecipeEditorSession
 import RecipeEditorScreen
 import KrogerInput
+import KrogerVisit
 import KrogerScreen
 import Data.List
 import Data.Maybe
@@ -66,7 +67,7 @@ apply_field_command expected command session =
   if expected ≟ "" || not (expected ≟ input_target session) then (False, session)
   else case session.draft of
     Nothing ⇒ case session.shopping.screen of
-      kroger_input visit mode query ⇒ case edit_query command query of
+      kroger_input visit mode query ⇒ case edit_input mode command query of
         Left problem ⇒ (False, { shopping.notice := problem } session)
         Right next ⇒ (True, { shopping.screen := kroger_input visit mode next, shopping.notice := "" } session)
       _ ⇒ (False, session)
@@ -100,6 +101,18 @@ input_command "clear" _ _ _ = Right clear_text
 input_command "cut" text first last = Right (cut_selection text first last)
 input_command _ _ _ _ = Left "Unsupported keyboard command"
 
+-- Keep the next visit ahead of any request already shown, including
+-- cancelled and repeated searches in the same process.
+apply_shopping : Text → EditorSession → EditorSession
+apply_shopping token session =
+  let next = activate_control token session.shopping
+      serial = case next.screen of
+        kroger_input encoded mode _ ⇒ if reply_mode mode then (case read_visit encoded of
+          Right visit ⇒ max visit.revision (S session.input_serial)
+          Left _ ⇒ S session.input_serial) else session.input_serial
+        _ ⇒ session.input_serial
+  in { shopping := next, input_serial := serial } session
+
 export
 editor_action : Text → EditorSession → EditorSession
 editor_action token session = if token ≟ "system:back" then editor_back session
@@ -108,6 +121,8 @@ editor_action token session = if token ≟ "system:back" then editor_back sessio
       Nothing ⇒ { shopping.notice := "Action is no longer on this screen" } session
       Just _ ⇒ change_draft (\draft ⇒ { notice := "Action is no longer on this screen" } draft) session
   else case decode_fields token of
+    Right ["kroger:reader"] ⇒ { shopping := open_reader (S session.input_serial) session.shopping,
+      input_serial := S session.input_serial } session
     Right ["kroger:type", _] ⇒ { shopping := activate_control token session.shopping,
       input_serial := S session.input_serial } session
     Right ["editor:new"] ⇒ { draft := Just (new_recipe_draft session.shopping) } session
@@ -179,7 +194,7 @@ editor_action token session = if token ≟ "system:back" then editor_back sessio
         Left problem ⇒ change_draft (\draft ⇒ { notice := problem } draft) session
         Right _ ⇒ session -- The native effect boundary confirms durable storage.
     _ ⇒ if isJust session.draft then session
-      else { shopping := activate_control token session.shopping } session
+      else apply_shopping token session
 
 -- The keyboard and the visible Find button share the same checked action.
 export
