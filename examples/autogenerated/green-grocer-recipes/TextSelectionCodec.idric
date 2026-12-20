@@ -1,0 +1,30 @@
+module TextSelectionCodec
+
+import RecipeText
+import RecipeStorage
+
+%unbound_implicits off
+
+export
+encode_selection : TextSelection → Text
+encode_selection selected = encode_fields
+  [show selected.anchor_unit, show selected.caret_unit,
+   case selected.composing of
+     Nothing ⇒ encode_fields []
+     Just span ⇒ encode_fields [show span.first_unit, show span.after_unit]]
+
+export
+decode_selection : Text → Either Text TextSelection
+decode_selection text = do
+  [first, last, composition] ← decode_fields text | _ ⇒ Left "Invalid text selection"
+  anchor ← decode_whole first
+  caret ← decode_whole last
+  fields ← decode_fields composition
+  span ← case fields of
+    [] ⇒ Right Nothing
+    [left, right] ⇒ do
+      start ← decode_whole left
+      end ← decode_whole right
+      Right (Just (Between start end))
+    _ ⇒ Left "Invalid composing region"
+  Right (SelectedText anchor caret span)

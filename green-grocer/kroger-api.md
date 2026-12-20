@@ -3,6 +3,35 @@
 Status: recovered from `kroger` a15f215e86a23b46dcfb8849425c2c191f7d06e4;
 initial documentation pass 2026-09-26, partial primary-source recheck 2026-10-24.
 
+## 2026-12-20 implementation check
+
+These notes take precedence over the older research below. The public
+specifications describe supported requests. The client tests use synthetic
+responses and do not establish production access.
+
+* [Locations](https://developer.kroger.com/api-products/api/location-api-public)
+  accepts a ZIP search. Preserve the eight-character store ID. Never transfer
+  a price or a stock observation between locations.
+* [Products](https://developer.kroger.com/api-products/api/product-api-public)
+  uses `product.compact`. The client requests ten products per page and
+  validates terms and offsets before obtaining a token. Recheck a product
+  with `GET /v1/products/{productId}?filter.locationId={locationId}`.
+  The list filter `filter.productId` ignores other filters, including location.
+* The Products schema describes `items[].itemId` as the item UPC. The
+  [Cart](https://developer.kroger.com/api-products/api/cart-api-public)
+  invalid-UPC example requires 13 characters. We accept exactly 13 ASCII
+  digits for the selected item's pickup UPC. We preserve the top-level
+  `upc` separately and never substitute it for a missing or invalid item ID.
+  The published examples use matching identifiers. The differing values
+  in our tests deliberately check variant selection. Confirm this mapping
+  on real multi-item data before enabling writes.
+* The private reader uses the [client credentials grant](https://developer.kroger.com/api-products/api/authorization-endpoints-public).
+  The cart requires separate shopper authorization with `cart.basic:write`.
+  The preview models `PUT /v1/cart/add` with modality `PICKUP`.
+  A 204 response has no individual line receipts. The body does not select
+  a Kroger store. Confirm the destination at Kroger before checkout.
+  No live cart transport or automatic retry is enabled here.
+
 ## 2026-10-24 correction and remaining verification
 
 The official Public APIs collection currently labels the public add-to-cart
@@ -268,7 +297,7 @@ Example body from Kroger:
     {
       "quantity": 1,
       "upc": "0001111040101",
-      "modality": "<string>"
+      "modality": "PICKUP"
     }
   ]
 }

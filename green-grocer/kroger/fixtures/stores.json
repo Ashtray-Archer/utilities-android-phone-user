@@ -1,0 +1,6 @@
+{
+  "data": [
+    {"locationId":"01800605","name":"Plymouth Nixon","chain":"KROGER","address":{"addressLine1":"2641 Plymouth Rd","city":"Ann Arbor","state":"MI","zipCode":"48105"}},
+    {"locationId":"00009999","name":"Test store","chain":"KROGER","address":{"addressLine1":"2 Sample St","city":"Testville","state":"MI","zipCode":"48105"}}
+  ]
+}

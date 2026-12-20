@@ -11,6 +11,7 @@ import RecipeEditorScreen
 import RecipeEditor
 import RecipeFiles
 import RecipeFilePlatform
+import ShoppingTrip
 import Data.IORef
 import Data.List
 import Data.Text
@@ -23,6 +24,75 @@ data FileReference : Type where [external]
 file_at : Text → PrimIO FileReference
 %foreign "dex:virtual:Ljava/io/File;:exists:()Z"
 file_exists : FileReference → PrimIO Int32
+
+trip_path : Text → Text
+trip_path directory = directory ++ "/shopping-list.trip"
+
+trip_file_present : Text → IO Bool
+trip_file_present path = do
+  base ← primIO (file_at path)
+  backup ← primIO (file_at (path ++ ".bak"))
+  base_exists ← primIO (file_exists base)
+  backup_exists ← primIO (file_exists backup)
+  pure (not (base_exists ≟ 0 && backup_exists ≟ 0))
+
+restore_owned_trip : Text → ShoppingState → IO ShoppingState
+restore_owned_trip directory state = do
+  result ← newIORef state
+  let path = trip_path directory
+      refused = { notice := "Saved shopping list could not be read; file retained" } state
+  try_recipe_file (do
+    exists ← trip_file_present path
+    case exists of
+      False ⇒ pure ()
+      True ⇒ do
+        source ← read_recipe_text path
+        case decode_trip source of
+          Left _ ⇒ writeIORef result refused
+          Right picks ⇒ writeIORef result ({ picked_packs := picks } state))
+    (writeIORef result refused)
+  readIORef result
+
+save_owned_trip : Text → EditorSession → EditorSession → IO EditorSession
+save_owned_trip directory before candidate =
+  let previous = encode_trip before.shopping.picked_packs
+      next = encode_trip candidate.shopping.picked_packs
+  in if previous ≟ next then pure candidate else do
+    result ← newIORef before
+    let path = trip_path directory
+    try_recipe_file (do
+      exists ← trip_file_present path
+      same ← case exists of
+        False ⇒ pure (null before.shopping.picked_packs)
+        True ⇒ do
+          source ← read_recipe_text path
+          pure (case decode_trip source of
+            Right picks ⇒ encode_trip picks ≟ previous
+            Left _ ⇒ False)
+      case same of
+        True ⇒ do
+          write_recipe_text path next
+          writeIORef result candidate
+        False ⇒ writeIORef result
+          ({ shopping.notice := "Saved shopping list differs or cannot be read; file retained" } before))
+      (writeIORef result
+        ({ shopping.notice := "Shopping list was not saved; previous quantities retained. Try again." } before))
+    readIORef result
+
+trip_action : List Text → Bool
+trip_action ["shop-add", _, _] = True
+trip_action ["shop-less", _, _] = True
+trip_action ["shop-review", _, _] = True
+trip_action _ = False
+
+-- Avoid rebuilding every shelf to classify a tap with no filesystem effect.
+-- Pure actions still pass the editor's visible-control check.
+file_control : Text → Bool
+file_control token = case decode_fields token of
+  Right ["editor:save"] ⇒ True
+  Right ["save", _] ⇒ True
+  Right fields ⇒ trip_action fields
+  Left _ ⇒ False
 
 recipe_path : Text → Recipe → IO Text
 recipe_path directory recipe = pure (directory ++ "/" ++
@@ -90,6 +160,14 @@ recipe_session_restore encoded path = case (decode_editor encoded, recipe_file p
     pure (encode_editor ({ shopping := state } session))
   _ ⇒ pure encoded
 
+%export "dex:recipe_session_restore_trip"
+recipe_session_restore_trip : Text → Text → IO Text
+recipe_session_restore_trip encoded directory = case decode_editor encoded of
+  Left _ ⇒ pure encoded
+  Right session ⇒ do
+    state ← restore_owned_trip directory session.shopping
+    pure (encode_editor ({ shopping := state } session))
+
 %export "dex:recipe_session_import"
 recipe_session_import : Text → Text → Text → IO Text
 recipe_session_import encoded path directory = case decode_editor encoded of
@@ -113,7 +191,7 @@ recipe_session_action : Text → Text → Text → IO Text
 recipe_session_action encoded token directory = case decode_editor encoded of
   Left _ ⇒ pure encoded
   Right session ⇒
-    if not (visible_editor_action token session) then pure (encode_editor (editor_action token session))
+    if not (file_control token && visible_editor_action token session) then pure (encode_editor (editor_action token session))
     else case decode_fields token of
       Right ["editor:save"] ⇒ case session.draft of
         Nothing ⇒ pure encoded
@@ -128,16 +206,18 @@ recipe_session_action encoded token directory = case decode_editor encoded of
           Just recipe ⇒ do
             saved ← save_owned_recipe directory recipe session.shopping
             pure (encode_editor ({ shopping := saved } session))
-      _ ⇒ pure (encode_editor (editor_action token session))
+      Right fields ⇒ do
+        let candidate = editor_action token session
+        result ← if trip_action fields then save_owned_trip directory session candidate else pure candidate
+        pure (encode_editor result)
+      Left _ ⇒ pure (encode_editor (editor_action token session))
 
 %export "dex:recipe_session_effectful"
 recipe_session_effectful : Text → Text → Bool
-recipe_session_effectful encoded token = case decode_editor encoded of
-  Left _ ⇒ False
-  Right session ⇒ visible_editor_action token session && case decode_fields token of
-    Right ["editor:save"] ⇒ True
-    Right ["save", _] ⇒ True
-    _ ⇒ False
+recipe_session_effectful encoded token = file_control token &&
+  (case decode_editor encoded of
+    Left _ ⇒ False
+    Right session ⇒ visible_editor_action token session)
 
 %export "dex:recipe_session_merge_effect"
 recipe_session_merge_effect : Text → Text → Text → Text
@@ -152,23 +232,30 @@ recipe_session_input_snapshot encoded = case decode_editor encoded of
   Left _ ⇒ input_snapshot begin_editor
   Right session ⇒ input_snapshot session
 
+-- Android immediately asks for surrounding text, often before the renderer
+-- has redrawn. Project both immutable results from one checked state.
+edit_reply : Bool → EditorSession → Text
+edit_reply accepted next = encode_fields
+  [if accepted then "yes" else "no", encode_editor next,
+   encode_view (editor_view next), input_snapshot next]
+
 %export "dex:recipe_session_input"
 recipe_session_input : Text → Text → Text → Text → Int32 → Int32 → Text
 recipe_session_input encoded expected operation text first last = case decode_editor encoded of
   Left _ ⇒ encode_fields ["no", encoded]
   Right session ⇒ if operation ≟ "done" && not (expected ≟ "") && expected ≟ input_target session
-    then encode_fields ["yes", encode_editor (editor_back session)]
+    then edit_reply True (editor_done session)
     else case input_command operation text (cast first) (cast last) of
       Left _ ⇒ encode_fields ["no", encoded]
       Right command ⇒ let (accepted, next) = apply_field_command expected command session
-        in encode_fields [if accepted then "yes" else "no", encode_editor next]
+        in edit_reply accepted next
 
 %export "dex:recipe_session_replace"
 recipe_session_replace : Text → Text → Text → Int32 → Int32 → Int32 → Text
 recipe_session_replace encoded expected text first last cursor = case decode_editor encoded of
   Left _ ⇒ encode_fields ["no", encoded]
   Right session ⇒ let (accepted, next) = apply_field_command expected (replace_text (cast first) (cast last) text (cast cursor)) session
-    in encode_fields [if accepted then "yes" else "no", encode_editor next]
+    in edit_reply accepted next
 
 main : IO ()
 main = pure ()

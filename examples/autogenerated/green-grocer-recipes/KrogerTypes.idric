@@ -1,0 +1,32 @@
+module KrogerTypes
+
+%unbound_implicits off
+
+public export
+record KrogerLocation where
+  constructor KrogerStore
+  location_id : Text
+  store_name : Text
+  address_line : Text
+  city : Text
+  region : Text
+  zip_code : Text
+
+public export
+record KrogerOffer where
+  constructor Offered
+  location_id : Text
+  product_id : Text
+  item_id : Text
+  upc : Text
+  description : Text
+  size_label : Text
+  sold_by : Text
+  regular_cents : Maybe Number
+  promo_cents : Maybe Number
+  stock_level : Text
+  in_store : Maybe Bool
+  pickup : Maybe Bool
+  delivery : Maybe Bool
+  aisle : Text
+  shelf : Text

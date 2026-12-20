@@ -19,6 +19,30 @@ fixture = "22:green-grocer-recipe-v14:soup7:Soup λ🦉1:21:14:rice4:Rice4:mass3
 click : List Text → ShoppingState → ShoppingState
 click action = activate_control (encode_fields action)
 
+shopping_views : List (Text, ShoppingState)
+shopping_views =
+  -- The full catalog and shopping list projections do not depend on the month.
+  let home = storefront_start 1
+      hardware_all = click ["shelf", "hardware", "All products"] (click ["shelf", "hardware", ""] home)
+      hardware_one = click ["shop-add", "hardware", "0001"] hardware_all
+      indian_all = click ["shelf", "indian", "All products"] (click ["shelf", "indian", ""] (click ["stores"] hardware_one))
+      indian_one = click ["shop-add", "indian", "0001"] indian_all
+      indian_two = click ["shop-add", "indian", "0001"] indian_one
+      departments = click ["shelf", "indian", "Departments"] indian_two
+      produce = click ["shelf", "indian", "Fresh produce"] departments
+      mixed = click ["shop-list"] produce
+      failed_save = { notice := "Shopping list was not saved; previous quantities retained. Try again." } mixed
+      rice_less = click ["shop-less", "indian", "0001"] mixed
+      rice_only = click ["shop-less", "hardware", "0001"] rice_less
+      reopened = click ["shop-list"] (click ["stores"] rice_only)
+  in [("shop-hardware-all", hardware_all), ("shop-hardware-one", hardware_one),
+      ("shop-indian-all", indian_all), ("shop-indian-one", indian_one),
+      ("shop-indian-two", indian_two), ("shop-departments", departments),
+      ("shop-produce", produce), ("shop-mixed", mixed),
+      ("shop-failed-save", failed_save),
+      ("shop-rice-less", rice_less), ("shop-rice-only", rice_only),
+      ("shop-reopened", reopened)]
+
 snapshots : Recipe → List (Text, ShoppingState)
 snapshots recipe =
   let imported = transition (save_recipe recipe) begin_shopping
@@ -69,6 +93,6 @@ main = do
                 [(shop ++ "-" ++ show month, click ["shelf", shop, ""] (storefront_start month)) |
                   shop ← ["hardware","indian"], month ← [1..12]]
           traverse_ (\(name, state) ⇒ write_checked (directory ++ "/expected/" ++ name ++ ".view")
-            (encode_view (editor_view (RecipeApp state Nothing 0)))) (storefronts ++ snapshots recipe)
+            (encode_view (editor_view (RecipeApp state Nothing 0)))) (storefronts ++ shopping_views ++ snapshots recipe)
           putStrLn "PASS checked host recipe projections and independent import bytes written"
     _ ⇒ do putStrLn ("FAIL recipe receipt arguments: " ++ show arguments); exitFailure

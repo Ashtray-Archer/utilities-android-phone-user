@@ -8,6 +8,8 @@ import RecipeText
 import RecipeDraft
 import RecipeEditorSession
 import RecipeEditorScreen
+import KrogerInput
+import KrogerScreen
 import Data.List
 import Data.Maybe
 import Data.Text
@@ -20,7 +22,9 @@ begin_editor = RecipeApp begin_shopping Nothing 0
 
 export
 editor_can_go_back : EditorSession → Bool
-editor_can_go_back session = isJust session.draft || not (null session.shopping.previous_screens)
+editor_can_go_back session = case session.shopping.screen of
+  kroger_input _ _ _ ⇒ True
+  _ ⇒ isJust session.draft || not (null session.shopping.previous_screens)
 
 change_draft : (RecipeDraft → RecipeDraft) → EditorSession → EditorSession
 change_draft change session = { draft := map change session.draft } session
@@ -31,7 +35,10 @@ show_page page = change_draft (\draft ⇒ { page := page, notice := "" } draft)
 export
 editor_back : EditorSession → EditorSession
 editor_back session = case session.draft of
-  Nothing ⇒ { shopping := transition go_back session.shopping } session
+  Nothing ⇒ case session.shopping.screen of
+    kroger_input visit _ _ ⇒ { shopping.screen := kroger_visit visit, shopping.notice := "" } session
+    kroger_visit visit ⇒ { shopping := kroger_back visit session.shopping } session
+    _ ⇒ { shopping := transition go_back session.shopping } session
   Just draft ⇒ case draft.page of
     typing_field field _ ⇒ show_page (field_parent field) session
     ingredient_page _ ⇒ show_page (draft_overview 0) session
@@ -58,7 +65,11 @@ apply_field_command : Text → text_command → EditorSession → (Bool, EditorS
 apply_field_command expected command session =
   if expected ≟ "" || not (expected ≟ input_target session) then (False, session)
   else case session.draft of
-    Nothing ⇒ (False, session)
+    Nothing ⇒ case session.shopping.screen of
+      kroger_input visit mode query ⇒ case edit_query command query of
+        Left problem ⇒ (False, { shopping.notice := problem } session)
+        Right next ⇒ (True, { shopping.screen := kroger_input visit mode next, shopping.notice := "" } session)
+      _ ⇒ (False, session)
     Just draft ⇒ case draft.page of
       typing_field field selected ⇒ case field_text field draft of
         Nothing ⇒ (False, session)
@@ -97,6 +108,8 @@ editor_action token session = if token ≟ "system:back" then editor_back sessio
       Nothing ⇒ { shopping.notice := "Action is no longer on this screen" } session
       Just _ ⇒ change_draft (\draft ⇒ { notice := "Action is no longer on this screen" } draft) session
   else case decode_fields token of
+    Right ["kroger:type", _] ⇒ { shopping := activate_control token session.shopping,
+      input_serial := S session.input_serial } session
     Right ["editor:new"] ⇒ { draft := Just (new_recipe_draft session.shopping) } session
     Right ["editor:edit", identity] ⇒ case find
       (\recipe ⇒ recipe.recipe_identity ≟ identity) session.shopping.saved_recipes of
@@ -167,6 +180,13 @@ editor_action token session = if token ≟ "system:back" then editor_back sessio
         Right _ ⇒ session -- The native effect boundary confirms durable storage.
     _ ⇒ if isJust session.draft then session
       else { shopping := activate_control token session.shopping } session
+
+-- The keyboard and the visible Find button share the same checked action.
+export
+editor_done : EditorSession → EditorSession
+editor_done session = case session.shopping.screen of
+  kroger_input _ _ _ ⇒ editor_action (encode_fields ["kroger:find"]) session
+  _ ⇒ editor_back session
 
 export
 finish_draft_save : Bool → ShoppingState → EditorSession → EditorSession

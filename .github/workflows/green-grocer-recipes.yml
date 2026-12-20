@@ -36,13 +36,7 @@ jobs:
           persist-credentials: false
       - id: ick
         uses: isomorphisms/ai-ci/ick-host@32cb45b3a3a257aeb07881c75f3b846495cfb2c9
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          repository: dilapidated-shed/grease
-          run-id: 41253994123
-          name: grease-alias-diagnostics-6d19932f7a63faf38444bd3693aa61304f061fda
-          github-token: ${{ github.token }}
-          path: grease
+      - uses: isomorphisms/fastchat/.github/actions/pinned-grease@b43061a9fe4b580ffb5ce513d11847e15dd048a0
       - uses: isomorphisms/ai-ci/.github/actions/charcoal-grease@ebfb667b64009f0c0bdf9dcfafb7884196786ef5
       - name: Recover the qualified host compiler cache identity
         id: qualified_ick_cache
@@ -77,6 +71,13 @@ jobs:
             .tools/Idric/_/build
       - name: Provision the pinned independent assembler
         run: grease/bin/grease green-grocer/_/prepare-recipe-tools.grease "$RUNNER_TEMP/recipe-tools"
+      - name: Include the verified Grease runtime in this run's recipe tools
+        run: |
+          grease/bin/grease -c '
+            var destination = ARGV[0]
+            install -D -m 755 grease/bin/grease "$destination/bin/grease"
+            install -D -m 755 grease/bin/ysh "$destination/bin/ysh"
+          ' stage "$RUNNER_TEMP/recipe-tools/grease"
       - name: Execute the independent unchanged C cart specimen
         run: grease/bin/grease green-grocer/_/check-cart-host.grease "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.ick-host-source" "${{ steps.ick.outputs.compiler }}" "$RUNNER_TEMP/cart-host"
       - name: Execute host checks and compile actual checked recipes and mutants
@@ -114,21 +115,23 @@ jobs:
         with:
           name: recipe-runtime-${{ github.event.pull_request.head.sha }}
           path: inputs
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          repository: dilapidated-shed/grease
-          run-id: 41253994123
-          name: grease-alias-diagnostics-6d19932f7a63faf38444bd3693aa61304f061fda
-          github-token: ${{ github.token }}
-          path: grease
-      - uses: isomorphisms/ai-ci/.github/actions/charcoal-grease@ebfb667b64009f0c0bdf9dcfafb7884196786ef5
+      - name: Verify the Grease runtime built by prepare
+        working-directory: inputs/recipe-tools/grease
+        shell: sh
+        run: |
+          set -eu
+          sha256sum -c <<'SHA256'
+          37088097c36a2f82cf45aaea9392e4a4cf16155fecb9da87d08a9c7fb4d92e4a  bin/grease
+          7e31cd05b7a9d8fb2a4a9e003a7f3fcb0159138506d17f0fb28da8cbe22aa85c  bin/ysh
+          SHA256
+          chmod 755 bin/grease bin/ysh
       - name: Provision and verify the ART observer's runner dependency
         run: |
-          grease/bin/grease -c 'sudo apt-get update -qq'
-          grease/bin/grease -c 'sudo apt-get install -y --no-install-recommends ripgrep'
-          grease/bin/grease -c 'rg --version'
+          inputs/recipe-tools/grease/bin/grease -c 'sudo apt-get update -qq'
+          inputs/recipe-tools/grease/bin/grease -c 'sudo apt-get install -y --no-install-recommends ripgrep'
+          inputs/recipe-tools/grease/bin/grease -c 'rg --version'
       - name: Enable emulator acceleration
-        run: grease/bin/grease -c 'sudo chmod 666 /dev/kvm'
+        run: inputs/recipe-tools/grease/bin/grease -c 'sudo chmod 666 /dev/kvm'
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: ${{ matrix.api }}
@@ -137,9 +140,10 @@ jobs:
           emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -memory 2048 -gpu swiftshader_indirect
           disable-animations: true
           script: |
-            grease/bin/grease green-grocer/_/observe-recipe-art.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-acceptance" "$RUNNER_TEMP/recipe-art" "${{ matrix.api }}"
-            grease/bin/grease green-grocer/_/observe-recipe-ui.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-ui" "$RUNNER_TEMP/recipe-ui-observed" "${{ matrix.api }}"
-            grease/bin/grease green-grocer/_/observe-recipe-editor.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-ui" "$RUNNER_TEMP/recipe-editor-observed" "${{ matrix.api }}"
+            inputs/recipe-tools/grease/bin/grease green-grocer/_/observe-recipe-art.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-acceptance" "$RUNNER_TEMP/recipe-art" "${{ matrix.api }}"
+            inputs/recipe-tools/grease/bin/grease green-grocer/_/observe-recipe-ui.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-ui" "$RUNNER_TEMP/recipe-ui-observed" "${{ matrix.api }}"
+            inputs/recipe-tools/grease/bin/grease green-grocer/_/observe-recipe-editor.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-ui" "$RUNNER_TEMP/recipe-editor-observed" "${{ matrix.api }}"
+            inputs/recipe-tools/grease/bin/grease green-grocer/_/observe-recipe-editor.grease "$ANDROID_HOME/platform-tools/adb" emulator-5554 "$GITHUB_WORKSPACE/inputs/recipe-ui" "$RUNNER_TEMP/kroger-observed" "${{ matrix.api }}" kroger
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -149,3 +153,4 @@ jobs:
             ${{ runner.temp }}/recipe-art
             ${{ runner.temp }}/recipe-ui-observed
             ${{ runner.temp }}/recipe-editor-observed
+            ${{ runner.temp }}/kroger-observed
