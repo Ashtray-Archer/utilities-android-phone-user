@@ -93,6 +93,9 @@ export
 pack_measure : KrogerOffer → Maybe Measure
 pack_measure item = if not (toLower item.sold_by ≟ "unit") then Nothing
   else case words (toLower item.size_label) of
+    [digits, "fl", "oz"] ⇒ fluid digits 128
+    [digits, "gal"] ⇒ fluid digits 1
+    [digits, "gallon"] ⇒ fluid digits 1
     [digits, unit] ⇒ case parse_quantity digits of
       Left _ ⇒ Nothing
       Right amount ⇒ if amount.numerator ≟ 0 then Nothing else case unit of
@@ -107,6 +110,14 @@ pack_measure item = if not (toLower item.sold_by ≟ "unit") then Nothing
         "ct" ⇒ if denominator amount ≟ 1 then Just (measure each amount) else Nothing
         _ ⇒ Nothing
     _ ⇒ Nothing
+  where
+    -- US liquid gallon, exactly 231 cubic inches at 25.4 mm per inch.
+    -- Refuse ambiguous dry pint/quart and unparsed multipack labels.
+    fluid : Text → Number → Maybe Measure
+    fluid digits divisor = case parse_quantity digits of
+      Right amount ⇒ if amount.numerator ≟ 0 then Nothing else
+        Just (measure millilitres (scale_amount amount 3785411784 (minus (1000000 × divisor) 1)))
+      Left _ ⇒ Nothing
 
 export
 eligible : KrogerOffer → Bool

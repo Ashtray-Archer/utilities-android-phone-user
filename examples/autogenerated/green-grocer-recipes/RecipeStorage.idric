@@ -51,13 +51,18 @@ record ReadField where
   field_text : Text
   rest_characters : List Char
 
+-- Consume just the declared prefix. Looking up the length of the remaining
+-- session for every field made a page of offers quadratic in field count.
+read_prefix : Number → List Char → List Char → Either Text ReadField
+read_prefix 0 found rest = Right (FieldRead (pack (reverse found)) rest)
+read_prefix (S _) _ [] = Left "Truncated recipe field"
+read_prefix (S remaining) found (c :: rest) = read_prefix remaining (c :: found) rest
+
 read_field : List Char → Either Text ReadField
 read_field input = case break (\character ⇒ character ≟ ':') input of
   (digits, ':' :: contents) ⇒ do
     size ← read_whole (pack digits)
-    if size > length contents then Left "Truncated recipe field" else do
-      let (value, rest) = splitAt size contents
-      Right (FieldRead (pack value) rest)
+    read_prefix size [] contents
   _ ⇒ Left "Missing recipe field delimiter"
 
 read_frames : Number → List Char → Either Text (List Text)
@@ -142,7 +147,7 @@ encode_fields = frames
 
 export
 decode_fields : Text → Either Text (List Text)
-decode_fields text = read_frames (length (unpack text)) (unpack text)
+decode_fields text = let chars = unpack text in read_frames (length chars) chars
 
 export
 decode_whole : Text → Either Text Number

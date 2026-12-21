@@ -17,6 +17,12 @@ The store link opens Kroger in a browser. The Android app makes no API calls.
   ingredients and subtracts the pantry before rounding up to whole packs.
   An extra pack stays separate from that decision. An unmatched ingredient
   stays visible. A change of price, pack, UPC or availability blocks preview.
+  Pack sizes can use metric mass or volume, pounds, ounces, US gallons,
+  US fluid ounces or whole counts. The planner keeps weight and volume
+  separate and leaves ambiguous multipacks unresolved.
+
+The US gallon is 231 cubic inches or 128 US fluid ounces. Conversions use
+exact fractions from the [NIST tables of units](https://www.nist.gov/document/2025-nist-handbook-133-appendix-e).
 
 The rice test combines 200 g and 400 g, subtracts 100 g at home and chooses
 two 300 g packs at $2.40. The review shows $4.80 and 100 g left over. The
@@ -58,7 +64,7 @@ and a purchasable grocery pack remain separate choices.
 
 Run `green-grocer/_/check-kroger.grease` with absolute paths for the
 application, pinned frontend, Grease executable and a fresh output directory.
-It checks 16 response cases, 8 input cases and 18 trips or shopping decisions.
+It checks 16 response cases, 8 input cases and 20 shopping and data format cases.
 The [host replay](host/attempt.md) checks actual requests on loopback.
 The Android workflow separately exercises search, keyboard input, pack
 review, preview and exit with the installed observer. A compiled APK or a

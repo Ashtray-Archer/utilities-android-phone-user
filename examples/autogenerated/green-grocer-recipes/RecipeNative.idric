@@ -85,6 +85,15 @@ trip_action ["shop-less", _, _] = True
 trip_action ["shop-review", _, _] = True
 trip_action _ = False
 
+-- Avoid rebuilding every shelf to classify a tap with no filesystem effect.
+-- Pure actions still pass the editor's visible-control check.
+file_control : Text → Bool
+file_control token = case decode_fields token of
+  Right ["editor:save"] ⇒ True
+  Right ["save", _] ⇒ True
+  Right fields ⇒ trip_action fields
+  Left _ ⇒ False
+
 recipe_path : Text → Recipe → IO Text
 recipe_path directory recipe = pure (directory ++ "/" ++
   show (foldl fingerprint 0 (unpack recipe.recipe_identity)) ++ ".recipe")
@@ -182,7 +191,7 @@ recipe_session_action : Text → Text → Text → IO Text
 recipe_session_action encoded token directory = case decode_editor encoded of
   Left _ ⇒ pure encoded
   Right session ⇒
-    if not (visible_editor_action token session) then pure (encode_editor (editor_action token session))
+    if not (file_control token && visible_editor_action token session) then pure (encode_editor (editor_action token session))
     else case decode_fields token of
       Right ["editor:save"] ⇒ case session.draft of
         Nothing ⇒ pure encoded
@@ -205,13 +214,10 @@ recipe_session_action encoded token directory = case decode_editor encoded of
 
 %export "dex:recipe_session_effectful"
 recipe_session_effectful : Text → Text → Bool
-recipe_session_effectful encoded token = case decode_editor encoded of
-  Left _ ⇒ False
-  Right session ⇒ visible_editor_action token session && case decode_fields token of
-    Right ["editor:save"] ⇒ True
-    Right ["save", _] ⇒ True
-    Right fields ⇒ trip_action fields
+recipe_session_effectful encoded token = file_control token &&
+  (case decode_editor encoded of
     Left _ ⇒ False
+    Right session ⇒ visible_editor_action token session)
 
 %export "dex:recipe_session_merge_effect"
 recipe_session_merge_effect : Text → Text → Text → Text

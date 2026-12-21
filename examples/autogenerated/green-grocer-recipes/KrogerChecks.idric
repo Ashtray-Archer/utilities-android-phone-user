@@ -157,6 +157,24 @@ kroger_checks =
                    not (matches_ingredient ({ size_label := "12 mL" } first) required)
               _ ⇒ False
             _ ⇒ False),
+      ("liquid ounces equal the exact fraction of a US gallon and stay distinct from mass",
+          case visit_in opened of
+            Right visit ⇒ case visit.offers of
+              first :: _ ⇒ let milk = \label ⇒ pack_measure ({ size_label := label } first)
+                in case (milk "64 FL OZ", milk "0.5 gal", milk "64 oz", milk "6 x 12 fl oz") of
+                  (Just bottle, Just jug, Just bag, Nothing) ⇒
+                    same_dimension bottle.dimension volume && same_dimension jug.dimension volume &&
+                    same_dimension bag.dimension mass && equal_amount bottle.base_amount jug.base_amount &&
+                    equal_amount jug.base_amount (Fraction 1892705892 999999)
+                  _ ⇒ False
+              _ ⇒ False
+            _ ⇒ False),
+      ("large multibyte fields, empty fields and extremely long truncated counts",
+          let large = pack (replicate 2048 '🍚')
+              rows = ["","rice",large,"",large,""]
+          in decode_fields (encode_fields rows) ≟ Right rows &&
+             refused (decode_fields "999999999999999999999999999:🍚") &&
+             refused (decode_fields "1:🍚2:x")),
       ("held session retains the preview across the native text boundary",
           case decode_session (encode_session reviewed) of
             Right state ⇒ (visit_in state >>= preview_request state) ≟ Right single
