@@ -85,8 +85,10 @@ latest search. The store, product and item identify a pack. If a variant
 vanishes, a quote changes or a refresh arrives late, the old approval
 cannot authorize a preview. See the [public API notes](../kroger-api.md).
 
-The host has been exercised against a local HTTP service and the
-[offline demo](fixtures). Production prices, availability and UPC mapping
+The host has been exercised against the [offline demo](fixtures), a
+loopback HTTP service and Kroger Certification. The Certification check
+found the intended store and matched a returned search item to its detail
+response. Production prices, availability and UPC mapping
 need live verification. An automatic phone connection would need an
 authenticated channel to the host.
 

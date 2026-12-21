@@ -19,7 +19,7 @@ failed reason = do
 
 expected : Text → Text → Text → Text → Text
 expected bearer port line form =
-  line ++ " HTTP/1.0\r\nHost: 127.0.0.1:" ++ port ++
+  line ++ " HTTP/1.1\r\nHost: 127.0.0.1:" ++ port ++
   "\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: idric-net/0.1\r\nAccept: application/json\r\n" ++
   (if form ≟ "" then "Authorization: Bearer " ++ bearer ++ "\r\n\r\n"
    else "Content-Type: application/x-www-form-urlencoded\r\nAuthorization: Basic Zml4dHVyZTp0ZXN0\r\nContent-Length: " ++
@@ -36,7 +36,7 @@ exchange_as : Text → Socket → Text → Text → Text → Text → Int → IO
 exchange_as bearer listener port line form body status = do
   Right (client, _) ← accept listener | Left _ ⇒ failed "accept"
   observe client (expected bearer port line form)
-  let response = "HTTP/1.0 " ++ show status ++ " Fixture\r\nContent-Type: application/json\r\nContent-Length: " ++
+  let response = "HTTP/1.1 " ++ show status ++ " Fixture\r\nContent-Type: application/json\r\nContent-Length: " ++
         show (length body) ++ "\r\nConnection: close\r\n\r\n" ++ body
   Right count ← send client response | Left _ ⇒ failed "response"
   close client

@@ -55,8 +55,9 @@ read. Diagnostics go to stderr. End of input ends the session.
 ## Verification
 
 The loopback observer must check the real HTTP methods, targets, header
-values and form bytes separately from the decoded outputs. Production,
-certification and Android connections remain untested.
+values and form bytes separately from the decoded outputs. The private host also completed a Certification store search, product
+search and detail recheck. Production and physical Android exchange
+remain unverified.
 
 The Grease check expects 79 HTTP requests over a loopback socket, comprising
 35 client-credential exchanges and 44 reads. The observer compares request
@@ -86,9 +87,9 @@ This host required `ASAN_OPTIONS=detect_leaks=0`, as in that workflow.
 | Host input | Verified revision or artifact |
 | --- | --- |
 | [Idriç](https://github.com/isomorphisms/Idric/tree/2bce7677f513d711875e978bd6f5ad28b9e54d58) | `2bce7677f513d711875e978bd6f5ad28b9e54d58`, with the recipe lane's built Chez frontend, base, prelude, network and linear libraries |
-| [Idric-Net](https://github.com/isomorphisms/Idric-Net/tree/2f6ea92c25c9b5a7286d1ca226fa3d1e12fe303e) | `2f6ea92c25c9b5a7286d1ca226fa3d1e12fe303e` |
-| [ICU](https://github.com/dilapidated-shed/icu/tree/468355b780d17f9b0838c8ac975962596811c484) | `468355b780d17f9b0838c8ac975962596811c484` with its existing native `libicu_transport.so` at the repository root |
-| ICU library SHA-256 on this host | `fdc04ff9eea04eff54b2b5cd0ae7145a066ee55eccaa6462b0ed206a82fadabc` |
+| [Idric-Net](https://github.com/isomorphisms/Idric-Net/tree/95428e0d7ee3927cb61c5cbaca239159dc1fbdc8) | `95428e0d7ee3927cb61c5cbaca239159dc1fbdc8` |
+| [ICU](https://github.com/dilapidated-shed/icu/tree/ab264e10820478437b850413c388f91e6e4b47b2) | `ab264e10820478437b850413c388f91e6e4b47b2` with its existing native `libicu_transport.so` at the repository root |
+| ICU library SHA-256 on this host | `990f6fa0d805661608fa6fb1a046ba6e939e29bec10828641971d859b7ebf501` |
 
 Run [build.grease](build.grease) with five absolute paths in order — the app
 repository, Idriç, Idric-Net, ICU and a fresh output directory. It stages
@@ -195,11 +196,16 @@ products, which may contain several items each.
 
 Keep these projections in an authorized session only. Never persist the
 output as a catalog or feed it to a comparison service. ICU uses private
-temporary files under `/tmp` while decoding responses and removes them
+temporary files under `TMPDIR` (default `/tmp`) and removes them
 before returning normally. A crash can leave temporary files behind.
 For live deployment provide an isolated memory-backed temporary directory
-mounted at that path. ICU follows GET redirects and removes authorization
-across origins. Its capture API does not expose Retry-After or final URLs.
+and set `TMPDIR` to its absolute path. ICU can follow GET redirects and
+removes authorization across origins. The reader refuses any redirected
+result. This capture API does not expose Retry-After.
+
+The pinned ICU accepts identity encoding. A compressed reply can produce
+an encoding error even for a non-success status. Do not infer whether a
+credential is valid from that error.
 
 ## Shopping-session check
 
@@ -257,3 +263,11 @@ Needed 500 g · 2 packs · Surplus 100 g · Regular subtotal $4.80
 The eight planning checks used the identical HTTP target. They included
 the fully covered pantry, a missing item, unknown store price, variable
 weight, a dimension mismatch, a missing product and a sold-out pack.
+
+### Certification transport check
+
+The original HTTP/1.0 request line triggered 426 before authentication.
+Use the versioned Idric-Net renderer and ICU capture with HTTP/1.1 for
+both grants and reads. The result is an HTTP status plus bounded bytes.
+Check status and redirect count before decoding the body. Never print
+a token, a response body or a request header in a diagnostic.

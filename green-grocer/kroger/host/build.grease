@@ -19,8 +19,8 @@ var prefix = "$frontend/_/bootstrap-build"
 var modules = "$prefix/idris2-0.8.0"
 test ! -e "$output"
 test "$(git -C "$frontend" rev-parse HEAD)" = 2bce7677f513d711875e978bd6f5ad28b9e54d58
-test "$(git -C "$network" rev-parse HEAD)" = 2f6ea92c25c9b5a7286d1ca226fa3d1e12fe303e
-test "$(git -C "$icu" rev-parse HEAD)" = 468355b780d17f9b0838c8ac975962596811c484
+test "$(git -C "$network" rev-parse HEAD)" = 95428e0d7ee3927cb61c5cbaca239159dc1fbdc8
+test "$(git -C "$icu" rev-parse HEAD)" = ab264e10820478437b850413c388f91e6e4b47b2
 for path in ([frontend, network, icu]) { git -C "$path" diff --quiet HEAD }
 test -x "$compiler"
 test -s "$icu/libicu_transport.so"

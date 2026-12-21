@@ -172,14 +172,18 @@ covering
 perform : Either Text (request, List request_header) → IO (Either Text Text)
 perform (Left _) = pure (Left "Invalid request")
 perform (Right (message, headers)) = do
-  Right response ← fetch_response message headers | Left _ ⇒ pure (Left "Kroger transport failed")
-  pure (case response.status of
-    200 ⇒ Right response.body
-    401 ⇒ Left "Kroger authorization expired or rejected"
-    403 ⇒ Left "Kroger permission denied"
-    404 ⇒ Left "Kroger item or store not found"
-    429 ⇒ Left "Kroger request limit reached"
-    status ⇒ Left ("Kroger HTTP " ++ show status))
+  Right captured ← fetch_bytes_response_at_version http_one_one message headers
+    | Left reason ⇒ pure (Left (failure_description reason))
+  0 ← pure captured.redirect_count | _ ⇒ pure (Left "Unexpected Kroger redirect")
+  case captured.status of
+    200 ⇒ do
+      Right response ← response_text captured | Left reason ⇒ pure (Left (failure_description reason))
+      pure (Right response.body)
+    401 ⇒ pure (Left "Kroger authorization expired or rejected")
+    403 ⇒ pure (Left "Kroger permission denied")
+    404 ⇒ pure (Left "Kroger item or store not found")
+    429 ⇒ pure (Left "Kroger request limit reached")
+    status ⇒ pure (Left ("Kroger HTTP " ++ show status))
 
 usable : CatalogAccess → Integer → Bool
 usable access now = now >= access.started && now < access.expires
