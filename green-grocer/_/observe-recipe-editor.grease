@@ -1,6 +1,7 @@
 #!/usr/bin/env grease
 set -eu -o pipefail
-if (len(ARGV) !== 5) { echo 'usage: grease observe-recipe-editor.grease ADB EMULATOR_SERIAL PREPARATION FRESH_OUTPUT API' >&2; exit 2 }
+var kroger = len(ARGV) === 6 and ARGV[5] === 'kroger'
+if (len(ARGV) !== 5 and not kroger) { echo 'usage: grease observe-recipe-editor.grease ADB EMULATOR_SERIAL PREPARATION FRESH_OUTPUT API [kroger]' >&2; exit 2 }
 var adb = ARGV[0]
 var serial = ARGV[1]
 var inputs = ARGV[2]
@@ -30,16 +31,19 @@ proc command(name, artifact) {
   var status = _error.code
   printf '%s\n' "$status" > "$output/$name.exit"
 }
-command editor "$inputs/editor-checks/checks.dex"
-test "$(cat "$output/editor.exit")" = 0
-cmp "$inputs/editor-host/stdout.txt" "$output/editor.stdout"
-var editor_cases = $(sed -n 's/^recipe_editor_checks //p' "$output/editor.stdout")
-test -n "$editor_cases"
-for mutation in stale decimal {
-  command "editor-$mutation" "$inputs/editor-mutant-$mutation/checks.dex"
-  test "$(cat "$output/editor-$mutation.exit")" = 1
-  var assertion = $(cat "$inputs/editor-mutant-$mutation/assertion.txt")
-  rg -x -F "$assertion" "$output/editor-$mutation.stdout"
+var editor_cases = ''
+if (not kroger) {
+  command editor "$inputs/editor-checks/checks.dex"
+  test "$(cat "$output/editor.exit")" = 0
+  cmp "$inputs/editor-host/stdout.txt" "$output/editor.stdout"
+  setvar editor_cases = $(sed -n 's/^recipe_editor_checks //p' "$output/editor.stdout")
+  test -n "$editor_cases"
+  for mutation in stale decimal {
+    command "editor-$mutation" "$inputs/editor-mutant-$mutation/checks.dex"
+    test "$(cat "$output/editor-$mutation.exit")" = 1
+    var assertion = $(cat "$inputs/editor-mutant-$mutation/assertion.txt")
+    rg -x -F "$assertion" "$output/editor-$mutation.stdout"
+  }
 }
 var package = 'org.isomorphisms.greengrocer'
 var observer = 'org.isomorphisms.greengrocer.acceptance'
@@ -69,6 +73,44 @@ var installed = $(device shell -T -n pm path "$package" | sed -n 's/^package://p
 test -n "$installed"
 device pull "$installed" "$output/installed.apk" > "$output/installed-transfer.txt" 2>&1
 cmp "$inputs/apk-x86_64/green-grocer-recipes-x86_64.apk" "$output/installed.apk"
+if (kroger) {
+  # Verify expected content separately from matching an installed view hash.
+  var views = "$inputs/observer/assets/expected"
+  rg -q -F 'Rice▏' "$views/kroger-typed.view"
+  rg -q -F 'Aisle 07 · Shelf 3' "$views/kroger-results.view"
+  if rg -q -F 'Sample whole milk' "$views/kroger-results.view" { echo 'FAIL unrelated product remained after search' >&2; exit 1 }
+  rg -q -F 'Regular subtotal $2.40' "$views/kroger-review.view"
+  rg -q -F 'UPC 000012345678' "$views/kroger-preview.view"
+  rg -q -F '1 × 300 g' "$views/kroger-preview.view"
+  cmp "$views/stores-home.view" "$views/kroger-exit.view"
+  try {
+    timeout 480 "$adb" -s "$serial" shell -T -n am instrument -w -r -e trip kroger \
+      "$observer/acceptance.RecipeEditorObserver" > "$output/instrumentation.txt" 2> "$output/instrumentation.stderr"
+  }
+  var observed_status = _error.code
+  printf '%s\n' "$observed_status" > "$output/instrumentation.exit"
+  device logcat -d -v threadtime > "$output/installed.logcat"
+  device shell -T -n dumpsys input_method > "$output/input-method.txt"
+  device exec-out screencap -p > "$output/final.png"
+  cat "$output/instrumentation.txt"
+  if test "$observed_status" != 0 || ! rg -q -x -F 'INSTRUMENTATION_CODE: -1' "$output/instrumentation.txt" {
+    try { device exec-out run-as "$package" cat cache/gg-failure.png > "$output/failure.png" }
+    echo 'FAIL Kroger search or preview instrumentation' >&2
+    exit 1
+  }
+  rg -F 'PASS installed Kroger sample search, pack review, preview and exit' "$output/instrumentation.txt"
+  rg -x -F 'INSTRUMENTATION_STATUS: system_ime_phase=kroger-query' "$output/instrumentation.txt"
+  for phase in kroger-open kroger-term kroger-typed kroger-results kroger-picked kroger-review kroger-preview kroger-exit {
+    rg -x -F "INSTRUMENTATION_STATUS: phase=$phase" "$output/instrumentation.txt"
+    device exec-out run-as "$package" cat "cache/gg-$phase.png" > "$output/$phase.png"
+    test "$(od -An -tx1 -N8 "$output/$phase.png" | tr -d ' \n')" = 89504e470d0a1a0a
+  }
+  device shell -T -n run-as "$package" ls -A files/recipes > "$output/private-files.txt"
+  test ! -s "$output/private-files.txt"
+  printf 'installed_sample_search\tPASS\nkeyboard_boundary\tSYSTEM_INPUT_METHOD_SERVICE\npickup_preview\t240_CENTS\nrecipe_directory\tEMPTY\nretailer_writes\tNOT_RUN\nphysical_A1\tNOT_RUN\nphysical_C67\tNOT_RUN\n' > "$output/result.tsv"
+  printf '\033[32mPASS\033[0m installed Kroger sample search and pickup preview on API%s x86_64 emulator\n' "$api"
+  exit 0
+}
 try {
   timeout 480 "$adb" -s "$serial" shell -T -n am instrument -w -r \
     "$observer/acceptance.RecipeEditorObserver" > "$output/instrumentation.txt" 2> "$output/instrumentation.stderr"

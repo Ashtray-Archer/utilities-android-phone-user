@@ -95,6 +95,24 @@ snapshots =
       ("edit-changed-overview", changed_overview), ("edit-save-failed", failed), ("edit-updated", updated),
       ("edit-recipes", recipes), ("edit-selected", selected), ("edit-plan", planning), ("edit-scaled", scaled)]
 
+-- Match each installed touch and the system keyboard's exact "Rice" input.
+-- Refer to the product, store and variant independently of their screen row.
+kroger_snapshots : List (Text, EditorSession)
+kroger_snapshots =
+  let stores = RecipeApp (storefront_start 1) Nothing 0
+      opened = click ["kroger:open"] stores
+      term = click ["kroger:type", "term"] opened
+      entered = type "Rice" term
+      results = click ["kroger:find"] entered
+      key = encode_fields ["01800605", "0000000000123", "000011"]
+      picked = click ["kroger:more", key] results
+      reviewed = click ["kroger:review"] picked
+      preview = click ["kroger:preview"] reviewed
+      closed = click ["kroger:exit"] preview
+  in [("kroger-open", opened), ("kroger-term", term), ("kroger-typed", entered),
+      ("kroger-results", results), ("kroger-picked", picked), ("kroger-review", reviewed),
+      ("kroger-preview", preview), ("kroger-exit", closed)]
+
 fixtures : List (Text, Text)
 fixtures = [("empty", ""), ("tug", "Tug"), ("tugba", "Tuğ"), ("name", name),
   ("food", "食"), ("name-food", "Tuğba λ食"), ("name-prefix", "Tuğba λ"), ("owl", "🦉"),
@@ -107,7 +125,7 @@ main : IO ()
 main = do
   [_, directory] ← getArgs | _ ⇒ exitFailure
   traverse_ (\(name, state) ⇒ write_checked (directory ++ "/expected/" ++ name ++ ".view")
-    (encode_view (editor_view state))) snapshots
+    (encode_view (editor_view state))) (snapshots ++ kroger_snapshots)
   traverse_ (\(name, contents) ⇒ write_checked (directory ++ "/ime/" ++ name ++ ".txt") contents) fixtures
   let recipe = SavedRecipe "recipe-1" name (Serves 1)
         [Needs (IngredientNamed "ingredient-1") "Rice" (Measured mass (Fraction 7 12)) "" []]

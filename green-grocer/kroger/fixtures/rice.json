@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "productId":"0000000000123","upc":"000012345678","description":"Sample jasmine rice",
+      "aisleLocations":[{"number":"07","shelfNumber":"3"}],
+      "items":[
+        {"itemId":"000011","size":"300 g","soldBy":"UNIT","price":{"regular":2.40,"promo":0},"inventory":{"stockLevel":"HIGH"},"fulfillment":{"instore":true,"curbside":true,"delivery":true}}
+      ]
+    },
+    {
+      "productId":"0000000000124","upc":"000012345679","description":"Sample brown rice",
+      "aisleLocations":[{"number":"07","shelfNumber":"2"}],
+      "items":[
+        {"itemId":"000012","size":"1 kg","soldBy":"UNIT","price":{"regular":5.19,"promo":4.89},"inventory":{"stockLevel":"LOW"},"fulfillment":{"instore":true,"curbside":true,"delivery":false}},
+        {"itemId":"000013","size":"2 kg","soldBy":"UNIT","nationalPrice":{"regular":9.99},"fulfillment":{"instore":true}}
+      ]
+    }
+  ]
+}

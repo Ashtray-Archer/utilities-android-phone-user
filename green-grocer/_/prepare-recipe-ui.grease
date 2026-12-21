@@ -188,6 +188,6 @@ sha256sum checks/checks.dex recipes/recipes.dex callback/classes.dex host/stdout
   observer/archive/classes.dex observer/recipe-observer.apk observer/assets/fixture.recipe \
   observer/assets/expected/imported.view observer/assets/edit-new.recipe observer/assets/edit-updated.recipe \
   observer/assets/expected/shop-*.view \
-  observer/assets/expected/edit-cold.view \
+  observer/assets/expected/edit-cold.view observer/assets/expected/kroger-*.view observer/assets/ime/rice.txt \
   apk-x86_64/green-grocer-recipes-x86_64.apk apk-a1/green-grocer-recipes-a1.apk \
   apk-c67/green-grocer-recipes-c67.apk > artifacts.sha256

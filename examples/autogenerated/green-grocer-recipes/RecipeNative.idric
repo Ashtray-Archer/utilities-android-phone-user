@@ -231,7 +231,7 @@ recipe_session_input : Text → Text → Text → Text → Int32 → Int32 → T
 recipe_session_input encoded expected operation text first last = case decode_editor encoded of
   Left _ ⇒ encode_fields ["no", encoded]
   Right session ⇒ if operation ≟ "done" && not (expected ≟ "") && expected ≟ input_target session
-    then encode_fields ["yes", encode_editor (editor_back session)]
+    then encode_fields ["yes", encode_editor (editor_done session)]
     else case input_command operation text (cast first) (cast last) of
       Left _ ⇒ encode_fields ["no", encoded]
       Right command ⇒ let (accepted, next) = apply_field_command expected command session

@@ -1,0 +1,45 @@
+module KrogerInput
+
+import RecipeText
+import RecipeStorage
+import TextSelectionCodec
+import Data.List
+import Data.Text
+
+%unbound_implicits off
+
+export
+encode_query : FieldText → Text
+encode_query editing = encode_fields [editing.contents, encode_selection editing.selection]
+
+-- Search remains a single line through the host's tab-delimited request.
+-- Count code points for the limit and UTF-16 units for the Android selection.
+checked_query : FieldText → Either Text FieldText
+checked_query editing =
+  let characters = unpack editing.contents
+  in if length characters > 80 then Left "Use at most 80 search characters"
+     else if not (all printable characters) then Left "Enter one line without tabs"
+     else if not (valid_field_text editing.contents &&
+                  valid_text_selection editing.contents editing.selection)
+       then Left "Invalid search field"
+       else Right editing
+  where
+    printable : Char → Bool
+    printable character =
+      let point = ord character
+      in point >= 32 && (point < 127 || point >= 160) &&
+         not (point ≟ 8232 || point ≟ 8233) -- Unicode line and paragraph separators
+
+export
+read_query : Text → Either Text FieldText
+read_query encoded = do
+  [text, selection] ← decode_fields encoded | _ ⇒ Left "Invalid search field"
+  selected ← decode_selection selection
+  checked_query (EditingText text selected)
+
+export
+edit_query : text_command → Text → Either Text Text
+edit_query command encoded = do
+  before ← read_query encoded
+  candidate ← edit_text command before
+  map encode_query (checked_query candidate)

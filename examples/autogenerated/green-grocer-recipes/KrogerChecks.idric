@@ -1,0 +1,155 @@
+module KrogerChecks
+
+import KrogerVisit
+import KrogerJson
+import KrogerFixtures
+import RecipeScreen
+import RecipeShopping
+import RecipeSession
+import RecipeStorage
+import ShoppingTrip
+import Data.List
+import Data.Text
+import System
+
+%unbound_implicits off
+
+tap : List Text → ShoppingState → ShoppingState
+tap action = activate_control (encode_fields action)
+
+has : Text → ShoppingState → Bool
+has phrase state = any (\row ⇒ isInfixOf phrase row.text) (recipe_view state).rows
+
+offers : List Text → ShoppingState → Bool
+offers action = visible_action (encode_fields action)
+
+make_recipe : Text → Number → Recipe
+make_recipe identity grams_needed = SavedRecipe identity identity (Serves 0)
+  [Needs (IngredientNamed "ingredient-A") "Rice" (measure grams (whole grams_needed)) "" []] []
+
+menu : ShoppingState
+menu =
+  let first = transition (save_recipe (make_recipe "soup" 200)) (storefront_start 2)
+      both = transition (save_recipe (make_recipe "curry" 400)) first
+      chosen = tap ["toggle","curry"] (tap ["toggle","soup"] (tap ["recipes"] both))
+      owned = tap ["pantry-more","ingredient-A","mass"] (tap ["ingredients"] chosen)
+  in tap ["stores"] owned
+
+rice_key : Text
+rice_key = encode_fields ["01800605","0000000000123","000011"]
+
+milk_key : Text
+milk_key = encode_fields ["01800605","0000000000210","000021"]
+
+visit_in : ShoppingState → Either Text Visit
+visit_in state = case state.screen of
+  kroger_visit encoded ⇒ read_visit encoded
+  _ ⇒ Left "No visit"
+
+single : Text
+single = "{\"items\":[{\"upc\":\"000012345678\",\"quantity\":2,\"modality\":\"PICKUP\"}]}"
+
+refused : {0 value : Type} → Either Text value → Bool
+refused (Left _) = True
+refused _ = False
+
+refresh_checks : ShoppingState → Bool
+refresh_checks state = case visit_in state of
+  Right visit ⇒ case visit.picks of
+    [selection] ⇒
+      let item = selection.quoted
+          refreshed : KrogerOffer → Visit
+          refreshed = \offer ⇒ { offers := [offer] } visit
+          invalid : List KrogerOffer
+          invalid = [{ regular_cents := Just 241 } item, { size_label := "299 g" } item,
+                     { upc := "000012345679" } item, { item_id := "000099" } item,
+                     { regular_cents := Nothing } item, { stock_level := "" } item,
+                     { stock_level := "TEMPORARILY_OUT_OF_STOCK" } item, { pickup := Just False } item]
+      in all (\changed ⇒ refused (preview_request state (refreshed changed))) invalid &&
+         refused (preview_request state ({ offers := [] } visit)) &&
+         preview_request state (refreshed item) ≟ Right single
+    _ ⇒ False
+  _ ⇒ False
+
+switch_check : ShoppingState → Bool
+switch_check state = case (visit_in state, decode_locations sample_stores) of
+  (Right visit, Right [first, second]) ⇒
+    let pending = request_products "rice" visit
+        changed = request_products "rice" (switch_store second pending)
+        back = request_products "rice" (switch_store first changed)
+        old = encode_offers visit.offers
+    in null changed.offers && null changed.picks &&
+       refused (receive_products pending.revision old changed) &&
+       refused (receive_products changed.revision old changed) &&
+       refused (receive_products pending.revision old back) &&
+       (case decode_offers second.location_id sample_alternate of
+         Right data_rows ⇒ case receive_products changed.revision (encode_offers data_rows) changed of
+           Right next ⇒ case next.offers of
+             [offer] ⇒ offer.regular_cents ≟ Just 279 && offer.aisle ≟ "11" &&
+               refused (receive_products changed.revision (encode_offers data_rows) next)
+             _ ⇒ False
+           _ ⇒ False
+         _ ⇒ False)
+  _ ⇒ False
+
+export
+kroger_checks : List (Text, Bool)
+kroger_checks =
+  let home = menu
+      opened = tap ["kroger:open"] home
+      linked = tap ["kroger:match",rice_key,"ingredient-A"] opened
+      reviewed = tap ["kroger:review"] linked
+      preview = tap ["kroger:preview"] reviewed
+      extra = tap ["kroger:more",rice_key] reviewed
+      reduced = tap ["kroger:less",rice_key] extra
+      batch = tap ["kroger:more",milk_key] linked
+      closed = tap ["kroger:exit"] preview
+      missing = tap ["kroger:review"] (tap ["kroger:unmatch",rice_key] linked)
+  in [("home offers Kroger and the Plymouth Road Evergreen menu",
+          offers ["kroger:open"] home && visible_action "platform:evergreen-menu" home),
+      ("Kroger uses the expected store, local shelf and stock",
+          has "2641 Plymouth Rd" opened && has "Aisle 07 · Shelf 3" opened &&
+          has "High stock" opened && visible_action "platform:kroger-store" opened),
+      ("stock, promotion and unknown-price variants stay distinct",
+          has "Promo $4.89" opened && has "Price unknown" opened &&
+          has "Stock unknown" opened && not (has "$9.99" opened) && not (has "Promo $0.00" opened)),
+      ("weight, missing local price and sold out are blocked for pickup",
+          all (\pair ⇒ not (offers ["kroger:more",encode_fields ["01800605",fst pair,snd pair]] opened))
+            [("0000000000124","000013"),("0000000000220","000022"),("0000000000230","000023")] &&
+          has "By weight" opened && has "Temporarily out of stock" opened),
+      ("two recipes minus pantry give 500 g, two packs, 100 g surplus, $4.80",
+          has "Need 500 g" reviewed && has "2 packs of Sample jasmine rice" reviewed &&
+          has "Surplus 100 g" reviewed && has "Regular subtotal $4.80" reviewed),
+      ("pickup uses a text UPC, no store field and no fabricated acceptance",
+          (visit_in reviewed >>= preview_request reviewed) ≟ Right single &&
+          (recipe_view preview).notice ≟ "No items sent." &&
+          not (offers ["kroger:preview"] preview)),
+      ("extra packs can be added and removed independently of recipe needs",
+          has "Regular subtotal $7.20" extra && has "Regular subtotal $4.80" reduced),
+      ("batch has both approved UPCs and distinct pack counts",
+          (visit_in batch >>= preview_request batch) ≟ Right
+          "{\"items\":[{\"upc\":\"000023456782\",\"quantity\":1,\"modality\":\"PICKUP\"},{\"upc\":\"000012345678\",\"quantity\":2,\"modality\":\"PICKUP\"}]}"),
+      ("rejecting a recipe pack leaves its ingredient visible",
+          has "Still needs a match" missing && not (offers ["kroger:preview"] missing)),
+      ("a changed price, pack, UPC, stock or pickup status invalidates preview", refresh_checks reviewed),
+      ("switch and switch back discard pending and repeated replies", switch_check reviewed),
+      ("held session retains the preview across the native text boundary",
+          case decode_session (encode_session reviewed) of
+            Right state ⇒ (visit_in state >>= preview_request state) ≟ Right single
+            _ ⇒ False),
+      ("leaving Kroger drops every offer and restores the unmodified shopper trip",
+          encode_session closed ≟ encode_session ({ notice := "" } home) &&
+          encode_trip preview.picked_packs ≟ encode_trip home.picked_packs &&
+          not (isInfixOf "000012345678" (encode_session closed))),
+      ("no matching action outside the current page",
+          case visit_in (tap ["kroger:more",milk_key] reviewed) of
+            Right visit ⇒ length visit.picks ≟ 1
+            _ ⇒ False)]
+
+%export "dex:kroger_checks"
+main : IO ()
+main = do
+  observed ← traverse (\(name, passed) ⇒ do
+    putStrLn ((if passed then "PASS " else "FAIL ") ++ name)
+    pure passed) kroger_checks
+  if all id observed then putStrLn ("kroger_checks " ++ show (length observed)) else exitFailure

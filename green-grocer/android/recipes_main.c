@@ -155,11 +155,63 @@ static void render(screen *state) {
     gg_canvas_end(&canvas);
 }
 
+/* A projected control can select a destination but cannot supply a URL.
+ * Do not append recipe, search, or shopping-list text to these links. */
+static const char *store_url(const gg_text *token) {
+    if (gg_text_is_ascii(token, "platform:evergreen-menu"))
+        return "https://www.evergreen-restaurant.us/online/store/evergreen/category/Classic";
+    if (gg_text_is_ascii(token, "platform:kroger-store"))
+        return "https://www.kroger.com/stores/grocery/mi/ann-arbor/plymouth-nixon/018/00605";
+    return NULL;
+}
+
+static bool open_store_page(ANativeActivity *activity, JNIEnv *env, const char *url) {
+    if ((*env)->PushLocalFrame(env, 12) != JNI_OK) {
+        (*env)->ExceptionClear(env);
+        return false;
+    }
+    bool opened = false;
+    jclass uri_type = (*env)->FindClass(env, "android/net/Uri");
+    if (uri_type == NULL) goto done;
+    jmethodID parse = (*env)->GetStaticMethodID(env, uri_type, "parse",
+        "(Ljava/lang/String;)Landroid/net/Uri;");
+    if (parse == NULL) goto done;
+    jstring address = (*env)->NewStringUTF(env, url);
+    if (address == NULL) goto done;
+    jobject uri = (*env)->CallStaticObjectMethod(env, uri_type, parse, address);
+    if ((*env)->ExceptionCheck(env) || uri == NULL) goto done;
+    jclass intent_type = (*env)->FindClass(env, "android/content/Intent");
+    if (intent_type == NULL) goto done;
+    jmethodID constructor = (*env)->GetMethodID(env, intent_type, "<init>",
+        "(Ljava/lang/String;Landroid/net/Uri;)V");
+    if (constructor == NULL) goto done;
+    jstring action = (*env)->NewStringUTF(env, "android.intent.action.VIEW");
+    if (action == NULL) goto done;
+    jobject intent = (*env)->NewObject(env, intent_type, constructor, action, uri);
+    if ((*env)->ExceptionCheck(env) || intent == NULL) goto done;
+    jclass activity_type = (*env)->GetObjectClass(env, activity->clazz);
+    if (activity_type == NULL) goto done;
+    jmethodID start = (*env)->GetMethodID(env, activity_type, "startActivity",
+        "(Landroid/content/Intent;)V");
+    if (start == NULL) goto done;
+    (*env)->CallVoidMethod(env, activity->clazz, start, intent);
+    opened = !(*env)->ExceptionCheck(env);
+done:
+    /* Missing link handlers, for example, must leave the native screen usable. */
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+    return opened;
+}
+
 static void apply(screen *state, button pressed) {
     if (!state->available || !pressed.present || pressed.row >= state->view.row_count ||
         pressed.control >= state->view.rows[pressed.row].control_count) return;
     const gg_text *token = &state->view.rows[pressed.row].controls[pressed.control].token;
-    if (gg_text_is_ascii(token, "platform:import-recipe-file")) {
+    const char *url = store_url(token);
+    if (url != NULL) {
+        state->platform_notice = open_store_page(state->app->activity, state->engine.env, url)
+            ? NULL : "Could not open the store page";
+    } else if (gg_text_is_ascii(token, "platform:import-recipe-file")) {
         state->platform_notice = gg_recipe_document_request(state->app->activity, state->engine.env)
             ? "Choose a recipe file" : "A file import is already pending";
     } else if (gg_text_is_ascii(token, "platform:recipe-keyboard")) {

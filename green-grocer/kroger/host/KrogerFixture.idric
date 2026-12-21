@@ -1,0 +1,97 @@
+module KrogerFixture
+
+import Data.List
+import Data.Text
+import Network.Socket
+import Network.Socket.Raw
+import System
+import System.File
+
+-- Independent, loopback-only HTTP observer. Every expected request and
+-- response is synthetic. No client code is imported to derive expectations.
+%unbound_implicits off
+%default covering
+
+failed : {a : Type} → Text → IO a
+failed reason = do
+  _ ← fPutStrLn stderr ("FAIL observer " ++ reason)
+  exitFailure
+
+expected : Text → Text → Text → Text
+expected port line form =
+  line ++ " HTTP/1.0\r\nHost: 127.0.0.1:" ++ port ++
+  "\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: idric-net/0.1\r\nAccept: application/json\r\n" ++
+  (if form ≟ "" then "Authorization: Bearer synthetic-test-only\r\n\r\n"
+   else "Content-Type: application/x-www-form-urlencoded\r\nAuthorization: Basic Zml4dHVyZTp0ZXN0\r\nContent-Length: " ++
+        show (length form) ++ "\r\n\r\n" ++ form)
+
+observe : Socket → Text → IO ()
+observe client remaining = if remaining ≟ "" then pure () else do
+  Right (chunk, size) ← recv client 4096 | Left _ ⇒ failed "reading request"
+  if size > 0 && isPrefixOf chunk remaining
+    then observe client (substr (length chunk) (length remaining) remaining)
+    else failed "unexpected request bytes"
+
+exchange : Socket → Text → Text → Text → Text → Int → IO ()
+exchange listener port line form body status = do
+  Right (client, _) ← accept listener | Left _ ⇒ failed "accept"
+  observe client (expected port line form)
+  let response = "HTTP/1.0 " ++ show status ++ " Fixture\r\nContent-Type: application/json\r\nContent-Length: " ++
+        show (length body) ++ "\r\nConnection: close\r\n\r\n" ++ body
+  Right count ← send client response | Left _ ⇒ failed "response"
+  close client
+  if count ≟ cast (length response) then putStrLn (line ++ "\t" ++ show status)
+    else failed "short response"
+
+fixture : Text → IO Text
+fixture path = do
+  Right body ← readFile path | Left _ ⇒ failed "missing synthetic input"
+  if all (\c ⇒ ord c < 128) (unpack body) then pure body else failed "fixture must be ASCII"
+
+main : IO ()
+main = do
+  [_, directory, port_file] ← getArgs | _ ⇒ failed "fixture directory and port file required"
+  stores ← fixture (directory ++ "/stores.json")
+  store ← fixture (directory ++ "/store.json")
+  rice ← fixture (directory ++ "/rice.json")
+  alternate ← fixture (directory ++ "/alternate.json")
+  detail ← fixture (directory ++ "/rice-detail.json")
+  Right listener ← socket AF_INET Stream 0 | Left _ ⇒ failed "socket"
+  0 ← bind listener (Just (IPv4Addr 127 0 0 1)) 0 | _ ⇒ failed "bind"
+  0 ← listen listener | _ ⇒ failed "listen"
+  port ← map show (getSockPort listener)
+  Right () ← writeFile port_file port | Left _ ⇒ failed "port announcement"
+  let token = "{\"access_token\":\"synthetic-test-only\",\"token_type\":\"bearer\",\"expires_in\":1800}"
+      form = "grant_type=client_credentials"
+      product_form = form ++ "&scope=product.compact"
+      authorize = exchange listener port "POST /v1/connect/oauth2/token"
+      request = \target ⇒ exchange listener port ("GET /v1/" ++ target) ""
+      page = "products?filter.locationId=01800605&filter.term=rice&filter.limit=10"
+      product = "products/0000000000123?filter.locationId=01800605"
+  authorize form token 200
+  request "locations?filter.zipCode.near=48105&filter.limit=10" stores 200
+  authorize form token 200
+  request "locations/01800605" store 200
+  authorize product_form token 200
+  request page rice 200
+  authorize product_form token 200
+  request product detail 200
+  authorize product_form token 200
+  request "products?filter.locationId=00009999&filter.term=rice&filter.limit=10" alternate 200
+  authorize product_form token 200
+  request "products?filter.locationId=01800605&filter.term=caf%C3%A9%20%26%20%F0%9F%8D%9A&filter.brand=A%2BB%2F%25&filter.start=11&filter.limit=10" "{\"data\":[]}" 200
+  authorize product_form token 200
+  request "products?filter.locationId=01800605&filter.brand=Example&filter.limit=10" rice 200
+  authorize product_form token 200
+  request "products/0000000000124?filter.locationId=01800605" detail 200
+  authorize form token 200
+  request "locations/00009999" store 200
+  authorize product_form token 200
+  request page "{\"data\":[" 200
+  authorize product_form token 200
+  request page "{\"error\":\"internal example\"}" 429
+  authorize product_form token 200
+  request page "{\"error\":\"internal example\"}" 401
+  authorize product_form "{\"access_token\":\"synthetic-test-only\",\"token_type\":\"bearer\",\"expires_in\":0}" 200
+  authorize product_form "{\"error\":\"internal example\"}" 403
+  close listener

@@ -1,0 +1,316 @@
+module KrogerJson
+
+import KrogerTypes
+import Data.List
+import Data.Text
+
+%unbound_implicits off
+
+-- Consume only replies to a store-scoped request. Keep the four different
+-- identifiers as text and allow multiple item records for one product.
+export
+decode_offers : Text → Text → Either Text (List KrogerOffer)
+
+export
+decode_locations : Text → Either Text (List KrogerLocation)
+
+export
+decode_access : Text → Either Text (Text, Number)
+
+-- Keep numeric tokens in decimal through the API boundary. The contrib JSON
+-- parser would round those tokens to binary floating point before projection.
+choice json_value one_of
+  absent
+  flag Bool
+  literal Text
+  numeral (List Char)
+  elements (List json_value)
+  properties (List (Text, json_value))
+
+space : Char → Bool
+space c = c ≟ ' ' || c ≟ '\n' || c ≟ '\r' || c ≟ '\t'
+
+digit : Char → Bool
+digit c = c >= '0' && c <= '9'
+
+hex : Char → Either Text Int
+hex c =
+  if digit c then Right (ord c - ord '0')
+  else if c >= 'A' && c <= 'F' then Right (ord c - ord 'A' + 10)
+  else if c >= 'a' && c <= 'f' then Right (ord c - ord 'a' + 10)
+  else Left "Invalid Unicode escape"
+
+code_unit : List Char → Either Text (Int, List Char)
+code_unit (a :: b :: c :: d :: rest) = do
+  first ← hex a
+  second ← hex b
+  third ← hex c
+  fourth ← hex d
+  Right ((((first × 16 + second) × 16 + third) × 16 + fourth), rest)
+code_unit _ = Left "Short Unicode escape"
+
+unicode_escape : List Char → Either Text (Char, List Char)
+unicode_escape input = do
+  (unit, rest) ← code_unit input
+  if unit < 0xD800 || unit > 0xDFFF then Right (chr unit, rest)
+    else case rest of
+      '\\' :: 'u' :: chars ⇒ do
+        (low, more) ← code_unit chars
+        if unit <= 0xDBFF && low >= 0xDC00 && low <= 0xDFFF
+          then Right (chr (0x10000 + (unit - 0xD800) × 1024 + (low - 0xDC00)), more)
+          else Left "Invalid Unicode surrogate pair"
+      _ ⇒ Left "Missing Unicode surrogate"
+
+escape : List Char → Either Text (Char, List Char)
+escape ('u' :: rest) = unicode_escape rest
+escape ('n' :: rest) = Right ('\n', rest)
+escape ('t' :: rest) = Right ('\t', rest)
+escape ('r' :: rest) = Right ('\r', rest)
+escape ('b' :: rest) = Right ('\b', rest)
+escape ('f' :: rest) = Right ('\f', rest)
+escape ('"' :: rest) = Right ('"', rest)
+escape ('/' :: rest) = Right ('/', rest)
+escape ('\\' :: rest) = Right ('\\', rest)
+escape _ = Left "Invalid JSON escape"
+
+quoted : Number → List Char → List Char → Either Text (Text, List Char)
+quoted _ found ('"' :: rest) = Right (pack (reverse found), rest)
+quoted (S fuel) found ('\\' :: rest) = do
+  (c, more) ← escape rest
+  quoted fuel (c :: found) more
+quoted (S fuel) found (c :: rest) =
+  if ord c < 32 || (ord c >= 0xD800 && ord c <= 0xDFFF)
+    then Left "Invalid JSON character"
+    else quoted fuel (c :: found) rest
+quoted _ _ _ = Left "Unterminated or too long JSON text"
+
+unsigned : List Char → List Char
+unsigned ('-' :: rest) = rest
+unsigned chars = chars
+
+digits : List Char → Bool
+digits chars = not (null chars) && all digit chars
+
+valid_exponent : List Char → Bool
+valid_exponent [] = True
+valid_exponent (c :: rest) = (c ≟ 'e' || c ≟ 'E') && (case rest of
+  '+' :: more ⇒ digits more
+  other ⇒ digits (unsigned other))
+
+valid_number : List Char → Bool
+valid_number chars =
+  let (units, suffix) = span digit (unsigned chars)
+  in not (null units) && (units ≟ ['0'] || not (isPrefixOf ['0'] units)) &&
+    (case suffix of
+      '.' :: more ⇒ let (fraction, exponent) = span digit more
+                    in not (null fraction) && valid_exponent exponent
+      more ⇒ valid_exponent more)
+
+read_number : List Char → Either Text (json_value, List Char)
+read_number chars =
+  let (number, rest) = span (\c ⇒ digit c || elem c ['-','+','.','e','E']) chars
+  in if length number <= 128 && valid_number number
+       then Right (numeral number, rest)
+       else Left "Expected a JSON value"
+
+-- Bounds limit work per response. Split depth and width so a flat list of
+-- products does not consume the nesting allowance.
+read_array : (List Char → Either Text (json_value, List Char)) →
+             Number → List json_value → List Char → Either Text (json_value, List Char)
+read_array _ 0 _ _ = Left "Too many JSON entries"
+read_array read (S fuel) found input = do
+  (item, rest) ← read input
+  case dropWhile space rest of
+    ']' :: more ⇒ Right (elements (reverse (item :: found)), more)
+    ',' :: more ⇒ read_array read fuel (item :: found) (dropWhile space more)
+    _ ⇒ Left "Expected JSON array separator"
+
+read_object : (List Char → Either Text (json_value, List Char)) →
+              Number → List (Text, json_value) → List Char → Either Text (json_value, List Char)
+read_object _ 0 _ _ = Left "Too many JSON fields"
+read_object read (S fuel) found ('"' :: chars) = do
+  (key, rest) ← quoted 4096 [] chars
+  if any (\field ⇒ fst field ≟ key) found then Left "Duplicate JSON field" else do
+    ':' :: body ← pure (dropWhile space rest) | _ ⇒ Left "Expected JSON field value"
+    (item, tail) ← read (dropWhile space body)
+    let fields = (key, item) :: found
+    case dropWhile space tail of
+      '}' :: more ⇒ Right (properties fields, more)
+      ',' :: more ⇒ read_object read fuel fields (dropWhile space more)
+      _ ⇒ Left "Expected JSON object separator"
+read_object _ _ _ _ = Left "Expected a JSON field"
+
+read_value : Number → List Char → Either Text (json_value, List Char)
+read_value 0 _ = Left "JSON nesting too deep"
+read_value (S depth) ('{' :: input) = case dropWhile space input of
+  '}' :: rest ⇒ Right (properties [], rest)
+  more ⇒ read_object (read_value depth) 256 [] more
+read_value (S depth) ('[' :: input) = case dropWhile space input of
+  ']' :: rest ⇒ Right (elements [], rest)
+  more ⇒ read_array (read_value depth) 512 [] more
+read_value (S _) ('"' :: input) = do
+  (value, rest) ← quoted 65536 [] input
+  Right (literal value, rest)
+read_value (S _) ('t' :: 'r' :: 'u' :: 'e' :: rest) = Right (flag True, rest)
+read_value (S _) ('f' :: 'a' :: 'l' :: 's' :: 'e' :: rest) = Right (flag False, rest)
+read_value (S _) ('n' :: 'u' :: 'l' :: 'l' :: rest) = Right (absent, rest)
+read_value (S _) input = read_number input
+
+object : json_value → Either Text (List (Text, json_value))
+object (properties fields) = Right fields
+object _ = Left "Expected a JSON object"
+
+reply : Text → Either Text (List (Text, json_value))
+reply source = do
+  if length source > 1048576 then Left "Oversized Kroger reply" else Right ()
+  (value, rest) ← read_value 32 (dropWhile space (unpack source))
+  if all space rest then object value else Left "Trailing data in Kroger reply"
+
+field : Text → List (Text, json_value) → json_value
+field key fields = maybe absent id (lookup key fields)
+
+records : Text → Either Text (List (List (Text, json_value)))
+records source = do
+  fields ← reply source
+  case field "data" fields of
+    elements rows ⇒ traverse object rows
+    properties row ⇒ Right [row]
+    _ ⇒ Left "Expected Kroger data"
+
+optional_object : json_value → Either Text (List (Text, json_value))
+optional_object absent = Right []
+optional_object value = object value
+
+optional_list : json_value → Either Text (List (List (Text, json_value)))
+optional_list absent = Right []
+optional_list (elements rows) = traverse object rows
+optional_list _ = Left "Expected an array of records"
+
+optional_text : json_value → Either Text Text
+optional_text absent = Right ""
+optional_text (literal text) = Right text
+optional_text _ = Left "Expected a text field"
+
+required_text : json_value → Either Text Text
+required_text value = do
+  text ← optional_text value
+  if all space (unpack text) then Left "Missing required Kroger field" else Right text
+
+optional_flag : json_value → Either Text (Maybe Bool)
+optional_flag absent = Right Nothing
+optional_flag (flag enabled) = Right (Just enabled)
+optional_flag _ = Left "Expected a Boolean field"
+
+decimal : List Char → Number
+decimal = foldl (\amount, c ⇒ amount × 10 + cast (ord c - ord '0')) 0
+
+-- Refuse fractional cents and scientific notation in price fields rather
+-- than guessing the price from a rounded representation.
+cents : json_value → Either Text (Maybe Number)
+cents absent = Right Nothing
+cents (numeral chars) =
+  let (units, suffix) = span digit chars
+      fraction = case suffix of
+        '.' :: rest ⇒ rest
+        _ ⇒ []
+  in if null units || not (null suffix || isPrefixOf ['.'] suffix) ||
+        not (all digit fraction && all (≟ '0') (drop 2 fraction))
+       then Left "Invalid cent amount"
+       else Right (Just (decimal units × 100 + decimal (take 2 (fraction ++ ['0', '0']))))
+cents _ = Left "Expected a numeric price"
+
+location : List (Text, json_value) → Either Text KrogerLocation
+location row = do
+  identity ← required_text (field "locationId" row)
+  name ← required_text (field "name" row)
+  address ← optional_object (field "address" row)
+  street ← optional_text (field "addressLine1" address)
+  city ← optional_text (field "city" address)
+  state ← optional_text (field "state" address)
+  zip ← optional_text (field "zipCode" address)
+  Right (KrogerStore identity name street city state zip)
+
+decode_locations source = do
+  rows ← records source
+  locations ← traverse location rows
+  let ids = map (\place ⇒ place.location_id) locations
+  if length ids ≟ length (nub ids) then Right locations
+    else Left "Ambiguous Kroger location"
+
+-- Use the first returned placement. Never combine an aisle from one
+-- placement with a shelf from a different placement.
+placement : json_value → Either Text (Text, Text)
+placement value = do
+  rows ← optional_list value
+  case rows of
+    [] ⇒ Right ("", "")
+    first :: _ ⇒ do
+      aisle ← label (field "number" first)
+      shelf ← label (field "shelfNumber" first)
+      Right (aisle, shelf)
+  where
+    label : json_value → Either Text Text
+    label (numeral chars) = if digits chars then Right (pack chars) else Left "Invalid placement"
+    label other = optional_text other
+
+check_scope : Text → List (Text, json_value) → Either Text ()
+check_scope requested row = case field "locationId" row of
+  absent ⇒ Right ()
+  literal identity ⇒ if identity ≟ requested then Right () else Left "Kroger location changed"
+  _ ⇒ Left "Invalid Kroger location"
+
+product_offers : Text → List (Text, json_value) → Either Text (List KrogerOffer)
+product_offers requested row = do
+  check_scope requested row
+  product ← required_text (field "productId" row)
+  upc ← optional_text (field "upc" row)
+  name ← required_text (field "description" row)
+  (aisle, shelf) ← placement (field "aisleLocations" row)
+  items ← optional_list (field "items" row)
+  offers ← traverse (offer product upc name aisle shelf) items
+  let keys = map item_id offers
+  if length keys ≟ length (nub keys) then Right offers else Left "Ambiguous Kroger item"
+  where
+    offer : Text → Text → Text → Text → Text → List (Text, json_value) → Either Text KrogerOffer
+    offer product upc name aisle shelf item = do
+      check_scope requested item
+      identity ← required_text (field "itemId" item)
+      size ← optional_text (field "size" item)
+      basis ← optional_text (field "soldBy" item)
+      price ← optional_object (field "price" item)
+      regular ← cents (field "regular" price)
+      promotion ← cents (field "promo" price)
+      inventory ← optional_object (field "inventory" item)
+      stock ← optional_text (field "stockLevel" inventory)
+      channels ← optional_object (field "fulfillment" item)
+      carried ← optional_flag (field "instore" channels)
+      pickup ← optional_flag (field "curbside" channels)
+      delivery ← optional_flag (field "delivery" channels)
+      Right (Offered requested product identity upc name size basis regular
+        (if promotion ≟ Just 0 then Nothing else promotion) stock carried pickup delivery aisle shelf)
+
+decode_offers requested source = do
+  if all space (unpack requested) then Left "Missing Kroger location" else Right ()
+  products ← records source
+  ids ← traverse (\row ⇒ required_text (field "productId" row)) products
+  if length ids ≟ length (nub ids) then Right () else Left "Ambiguous Kroger product"
+  map concat (traverse (product_offers requested) products)
+
+-- RFC 6750 section 2.1. Only a complete, positive-lifetime bearer can
+-- cross into the transport's Authorization header.
+bearer : Char → Bool
+bearer c = digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+  elem c ['-', '.', '_', '~', '+', '/']
+
+decode_access source = do
+  fields ← reply source
+  kind ← required_text (field "token_type" fields)
+  token ← required_text (field "access_token" fields)
+  let (body, padding) = span bearer (unpack token)
+  if map toLower (unpack kind) ≟ unpack "bearer" && not (null body) && all (≟ '=') padding
+    then Right () else Left "Invalid Kroger bearer"
+  case field "expires_in" fields of
+    numeral chars ⇒ if digits chars && decimal chars > 0
+      then Right (token, decimal chars)
+      else Left "Invalid Kroger token lifetime"
+    _ ⇒ Left "Missing Kroger token lifetime"

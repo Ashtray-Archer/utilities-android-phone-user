@@ -418,6 +418,8 @@ choice shopping_screen one_of
   recipe_editor Text
   ingredients_screen
   stores_screen
+  kroger_visit Text
+  kroger_input Text Text Text
   merchant_shelf Text Text
   purchase_profile Text
   local_list

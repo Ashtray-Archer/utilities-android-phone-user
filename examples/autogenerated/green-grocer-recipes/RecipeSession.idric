@@ -196,6 +196,8 @@ encode_screen recipes_screen = encode_fields ["recipes"]
 encode_screen (recipe_editor identity) = encode_fields ["recipe", identity]
 encode_screen ingredients_screen = encode_fields ["ingredients"]
 encode_screen stores_screen = encode_fields ["stores"]
+encode_screen (kroger_visit visit) = encode_fields ["kroger", visit]
+encode_screen (kroger_input visit mode query) = encode_fields ["kroger-input", visit, mode, query]
 encode_screen (merchant_shelf shop section) = encode_fields ["shelf", shop, section]
 encode_screen (purchase_profile shop) = encode_fields ["profile", shop]
 encode_screen local_list = encode_fields ["list"]
@@ -210,6 +212,8 @@ decode_screen text = do
     ["recipe", identity] ⇒ Right (recipe_editor identity)
     ["ingredients"] ⇒ Right ingredients_screen
     ["stores"] ⇒ Right stores_screen
+    ["kroger", visit] ⇒ Right (kroger_visit visit)
+    ["kroger-input", visit, mode, query] ⇒ Right (kroger_input visit mode query)
     ["shelf", shop, section] ⇒ Right (merchant_shelf shop section)
     ["profile", shop] ⇒ Right (purchase_profile shop)
     ["list"] ⇒ Right local_list
