@@ -136,11 +136,11 @@ without arguments:
 | Gate | Required observation |
 | --- | --- |
 | Existing planner/codec | 52 + 24 cases, 14 changing runtime inputs and 11 compiled mutants, including strict file effects, API29/API34 ART |
-| Screen/session | 32 cases, including 16 for storefronts, run on host and compared with ART by CI; independent full-state semantic observations, stale-control refusals and three source mutants rejected at their named assertions |
+| Screen/session | 37 cases, including 21 for storefronts and saved trips, compared on host and ART. Three source mutants must fail their named assertions. |
 | Editor/text | 37 host and ART cases, including the full text limit; stale field and decimal mutants rejected at their named assertions |
 | Native text boundary | Unicode/NUL, every truncated prefix, schema, surrogate and budget checks; compiled surrogate mutant exits at the expected assertion |
 | Candidate packaging | Actual checked DEX and callback bytes, stable signer/version, three ABI builds, independent finished-APK receipt verification |
-| Installed x86_64 app | Own app UID, exact installed APK, both store displays for the device month, 12 recipe screen states, real touch input, saved UTF-8 bytes and distinct-PID cold reopening, API29/API34 |
+| Installed x86_64 app | Real touches on API 29 and 34 cover both stores, the exact two-store total, cold reopening, failed trip save and retry, and the existing recipe screens and file checks. |
 | Installed editor | 36 host-projected views, real InputMethodService connection, composition, supplementary characters/NUL, selection, clipboard, stale-connection refusal, invalid servings, failed save/retry, exact demand and edited-file cold reopening, API29/API34 |
 | Import callback | Real picker opening followed by an **injected SDK file-URI result**, then actual native worker and Idriç save; not provider-grant or human selection qualification |
 | Physical A1/C67 and independent producer promotion | NOT_RUN |

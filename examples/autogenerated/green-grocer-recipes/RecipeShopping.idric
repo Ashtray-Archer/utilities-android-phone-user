@@ -425,6 +425,16 @@ choice shopping_screen one_of
   cart_screen
 
 public export
+record TripPick where
+  constructor Picked
+  pick_store : Text
+  pick_sku : Text
+  pick_name : Text
+  pick_unit : Text
+  pick_cents : Number
+  pick_packs : Number
+
+public export
 record ShoppingState where
   constructor Shopping
   saved_recipes : List Recipe
@@ -440,7 +450,7 @@ record ShoppingState where
   notice : Text
   store_month : Number
   use_sample_history : Bool
-  picked_packs : List (Text, Text, Number)
+  picked_packs : List TripPick
 
 export
 begin_shopping : ShoppingState

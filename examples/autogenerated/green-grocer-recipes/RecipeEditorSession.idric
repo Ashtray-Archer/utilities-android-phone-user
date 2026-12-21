@@ -5,6 +5,7 @@ import RecipeStorage
 import RecipeSession
 import RecipeText
 import RecipeDraft
+import ShoppingTrip
 import Data.List
 import Data.Text
 
@@ -196,12 +197,15 @@ current_field session = do
       Just (EditingText text selected)
     _ ⇒ Nothing
 
--- File effects run off the Android UI thread. Only pure keyboard edits may
--- arrive meanwhile. Preserve that draft when an import finishes late.
+-- The native effect mutex serializes disk changes. Preserve a committed trip
+-- while merging any concurrent pure keyboard edit into the latest session.
 export
 merge_file_effect : EditorSession → EditorSession → EditorSession → EditorSession
 merge_file_effect before latest result =
   if encode_editor latest ≟ encode_editor before then result
+  else if not (encode_trip before.shopping.picked_packs ≟ encode_trip result.shopping.picked_packs)
+    then { shopping.picked_packs := result.shopping.picked_packs,
+      shopping.notice := result.shopping.notice } latest
   else if encode_session latest.shopping ≟ encode_session before.shopping &&
       map encode_draft result.draft ≟ map encode_draft before.draft
     then { draft := latest.draft, input_serial := latest.input_serial } result
