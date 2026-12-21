@@ -9,7 +9,7 @@ import Data.Text
 -- One ordinary recipe file, with exact text fields and a versioned schema.
 -- Platform storage owns UTF-8 and atomic replacement, not recipe meaning.
 frame : Text → Text
-frame text = show (length (unpack text)) ++ ":" ++ text
+frame text = show (length text) ++ ":" ++ text
 
 frames : List Text → Text
 frames = concat . map frame

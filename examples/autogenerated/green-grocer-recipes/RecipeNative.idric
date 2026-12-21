@@ -232,23 +232,30 @@ recipe_session_input_snapshot encoded = case decode_editor encoded of
   Left _ ⇒ input_snapshot begin_editor
   Right session ⇒ input_snapshot session
 
+-- Android immediately asks for surrounding text, often before the renderer
+-- has redrawn. Project both immutable results from one checked state.
+edit_reply : Bool → EditorSession → Text
+edit_reply accepted next = encode_fields
+  [if accepted then "yes" else "no", encode_editor next,
+   encode_view (editor_view next), input_snapshot next]
+
 %export "dex:recipe_session_input"
 recipe_session_input : Text → Text → Text → Text → Int32 → Int32 → Text
 recipe_session_input encoded expected operation text first last = case decode_editor encoded of
   Left _ ⇒ encode_fields ["no", encoded]
   Right session ⇒ if operation ≟ "done" && not (expected ≟ "") && expected ≟ input_target session
-    then encode_fields ["yes", encode_editor (editor_done session)]
+    then edit_reply True (editor_done session)
     else case input_command operation text (cast first) (cast last) of
       Left _ ⇒ encode_fields ["no", encoded]
       Right command ⇒ let (accepted, next) = apply_field_command expected command session
-        in encode_fields [if accepted then "yes" else "no", encode_editor next]
+        in edit_reply accepted next
 
 %export "dex:recipe_session_replace"
 recipe_session_replace : Text → Text → Text → Int32 → Int32 → Int32 → Text
 recipe_session_replace encoded expected text first last cursor = case decode_editor encoded of
   Left _ ⇒ encode_fields ["no", encoded]
   Right session ⇒ let (accepted, next) = apply_field_command expected (replace_text (cast first) (cast last) text (cast cursor)) session
-    in encode_fields [if accepted then "yes" else "no", encode_editor next]
+    in edit_reply accepted next
 
 main : IO ()
 main = pure ()

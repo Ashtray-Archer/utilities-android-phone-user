@@ -81,6 +81,14 @@ state mutex while running on the native thread, then Idriç merges their result
 with newer independent draft text. Unexpected concurrent shopping changes
 refuse rather than overwriting the current session.
 
+For a keyboard edit, Idriç returns the acceptance flag, the next session,
+its view and its input snapshot in one reply. Native code validates the
+session and decodes the view before replacing all three references under
+the same mutex. The renderer can repaint that revision and Android can
+ask for surrounding text without repeatedly decoding the whole shopping
+trip. A navigation or file commit drops both derived values. An unsupported
+command or an unreadable session returns a refusal without a new projection.
+
 ## Import and private files
 
 Import opens Android's ACTION_OPEN_DOCUMENT picker on the UI thread. The native
