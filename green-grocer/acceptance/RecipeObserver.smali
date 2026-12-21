@@ -2,6 +2,7 @@
 .super Landroid/app/Instrumentation;
 .field private automation:Landroid/app/UiAutomation;
 .field private activity:Landroid/app/Activity;
+.field private shopping_phase:Ljava/lang/String;
 .field private static down_time:J
 
 .method public constructor <init>()V
@@ -342,7 +343,8 @@
     const-string v1, " control="
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     invoke-virtual {v0, p2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
-    const-string v1, " x=([0-9]+) y=([0-9]+)"
+    # The target row can be above the viewport after visiting a department.
+    const-string v1, " x=([0-9]+) y=(-?[0-9]+)"
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
     move-result-object v0
@@ -371,9 +373,7 @@
     move-result v2
     goto :again
   :coordinates
-    if-ltz v1, :missing
-    if-gez v2, :visible
-  :missing
+    if-gez v1, :visible
     const-string v0, "FAIL missing native recipe touch bounds"
     invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
   :visible
@@ -535,6 +535,12 @@
 .method public onCreate(Landroid/os/Bundle;)V
     .registers 3
     invoke-super {p0, p1}, Landroid/app/Instrumentation;->onCreate(Landroid/os/Bundle;)V
+    if-eqz p1, :start
+    const-string v0, "shopping_phase"
+    invoke-virtual {p1, v0}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    iput-object v0, p0, Lacceptance/RecipeObserver;->shopping_phase:Ljava/lang/String;
+  :start
     invoke-virtual {p0}, Landroid/app/Instrumentation;->start()V
     return-void
 .end method
@@ -595,25 +601,123 @@
     return-void
 .end method
 
+.method private tap_and_expect(IILjava/lang/String;)V
+    .registers 4
+    invoke-direct {p0, p1, p2}, Lacceptance/RecipeObserver;->tap(II)V
+    invoke-direct {p0, p3}, Lacceptance/RecipeObserver;->expect(Ljava/lang/String;)V
+    return-void
+.end method
+
+.method private seed_shopping_list()V
+    .registers 4
+    const/4 v0, 0
+    invoke-direct {p0, v0, v0}, Lacceptance/RecipeObserver;->tap(II)V
+    const-string v0, "hardware-"
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect_store(Ljava/lang/String;)V
+    const/4 v0, 1
+    const/4 v1, 0
+    const-string v2, "shop-hardware-all"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 3
+    const-string v2, "shop-hardware-one"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 0
+    const-string v2, "stores-home"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 1
+    invoke-direct {p0, v0, v1}, Lacceptance/RecipeObserver;->tap(II)V
+    const-string v0, "indian-"
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect_store(Ljava/lang/String;)V
+    const/4 v0, 1
+    const-string v2, "shop-indian-all"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 3
+    const-string v2, "shop-indian-one"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const-string v2, "shop-indian-two"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 2
+    const-string v2, "shop-departments"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 7
+    const-string v2, "shop-produce"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 0
+    const/4 v1, 1
+    const-string v2, "shop-mixed"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+.end method
+
+.method private observe_shopping(Ljava/lang/String;)V
+    .registers 5
+    const-string v0, "seed"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :edit
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->seed_shopping_list()V
+    return-void
+  :edit
+    const-string v0, "failed"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :retry
+    const/4 v0, 2
+    const/4 v1, 0
+    const-string v2, "shop-mixed"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 4
+    const/4 v1, 1
+    const-string v2, "shop-failed-save"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+  :retry
+    const-string v0, "edit"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :reopen
+    const/4 v0, 2
+    const/4 v1, 0
+    const-string v2, "shop-mixed"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 4
+    const/4 v1, 1
+    const-string v2, "shop-rice-less"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 2
+    const-string v2, "shop-rice-only"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+  :reopen
+    const-string v0, "reopen"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :invalid
+    const/4 v0, 2
+    const/4 v1, 0
+    const-string v2, "shop-reopened"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+  :invalid
+    const-string v0, "FAIL unknown shopping observation phase"
+    invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
+    return-void
+.end method
+
 .method public onStart()V
     .registers 9
   :start
-    invoke-virtual {p0}, Landroid/app/Instrumentation;->getUiAutomation()Landroid/app/UiAutomation;
-    move-result-object v0
-    iput-object v0, p0, Lacceptance/RecipeObserver;->automation:Landroid/app/UiAutomation;
-    invoke-direct {p0}, Lacceptance/RecipeObserver;->clear()V
-    new-instance v0, Landroid/content/Intent;
-    invoke-direct {v0}, Landroid/content/Intent;-><init>()V
-    const-string v1, "org.isomorphisms.greengrocer"
-    const-string v2, "org.isomorphisms.greengrocer.RecipeActivity"
-    invoke-virtual {v0, v1, v2}, Landroid/content/Intent;->setClassName(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
-    const/high16 v1, 0x10000000
-    invoke-virtual {v0, v1}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;
-    invoke-virtual {p0, v0}, Landroid/app/Instrumentation;->startActivitySync(Landroid/content/Intent;)Landroid/app/Activity;
-    move-result-object v0
-    iput-object v0, p0, Lacceptance/RecipeObserver;->activity:Landroid/app/Activity;
+    invoke-virtual {p0}, Lacceptance/RecipeObserver;->editor_launch()V
     const-string v0, "stores-home"
     invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect(Ljava/lang/String;)V
+    iget-object v0, p0, Lacceptance/RecipeObserver;->shopping_phase:Ljava/lang/String;
+    if-eqz v0, :recipes
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->observe_shopping(Ljava/lang/String;)V
+    const-string v2, "PASS installed two-store shopping touch phase "
+    invoke-virtual {v2, v0}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v2
+    goto/16 :passed
+  :recipes
     const/4 v0, 0
     invoke-direct {p0, v0, v0}, Lacceptance/RecipeObserver;->tap(II)V
     const-string v0, "hardware-"
@@ -689,11 +793,16 @@
     invoke-direct {p0, v0, v0}, Lacceptance/RecipeObserver;->tap(II)V
     const-string v0, "saved"
     invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect(Ljava/lang/String;)V
+    const-string v2, "PASS installed native recipe import callback, selection, servings, pantry, review refusal, back and save\n"
+  :passed
     new-instance v0, Landroid/os/Bundle;
     invoke-direct {v0}, Landroid/os/Bundle;-><init>()V
     const-string v1, "stream"
-    const-string v2, "PASS installed native recipe import callback, selection, servings, pantry, review refusal, back and save\n"
     invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V
+    const-string v1, "target_pid"
+    invoke-static {}, Landroid/os/Process;->myPid()I
+    move-result v2
+    invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putInt(Ljava/lang/String;I)V
     const/4 v1, -1
     invoke-virtual {p0, v1, v0}, Landroid/app/Instrumentation;->finish(ILandroid/os/Bundle;)V
   :end

@@ -1,0 +1,55 @@
+module ShoppingTrip
+
+import StorefrontModel
+import RecipeShopping
+import RecipeStorage
+import Data.List
+
+%unbound_implicits off
+
+export
+is_pick : Text → Text → TripPick → Bool
+is_pick shop sku pick = pick.pick_store ≟ shop && pick.pick_sku ≟ sku
+
+export
+pick_item : ShelfItem → Number → TripPick
+pick_item item packs = Picked item.merchant item.sku item.item_name item.selling_unit item.cents packs
+
+export
+details_changed : ShelfItem → TripPick → Bool
+details_changed item pick = not (item.selling_unit ≟ pick.pick_unit && item.cents ≟ pick.pick_cents)
+
+encode_pick : TripPick → Text
+encode_pick pick = encode_fields
+  [pick.pick_store, pick.pick_sku, pick.pick_name, pick.pick_unit,
+   show pick.pick_cents, show pick.pick_packs]
+
+decode_pick : Text → Either Text TripPick
+decode_pick encoded = do
+  fields ← decode_fields encoded
+  case fields of
+    [shop, sku, name, unit, cents, amount] ⇒ do
+      price ← decode_whole cents
+      packs ← decode_whole amount
+      if (shop ≟ "hardware" || shop ≟ "indian") && not (sku ≟ "") &&
+         not (name ≟ "") && not (unit ≟ "") && packs > 0
+        then Right (Picked shop sku name unit price packs)
+        else Left "Invalid shopping list line"
+    _ ⇒ Left "Invalid shopping list line"
+
+export
+encode_trip : List TripPick → Text
+encode_trip picks = encode_fields ("green-grocer-trip-v1" :: show (length picks) :: map encode_pick picks)
+
+export
+decode_trip : Text → Either Text (List TripPick)
+decode_trip encoded = do
+  fields ← decode_fields encoded
+  case fields of
+    "green-grocer-trip-v1" :: amount :: lines ⇒ do
+      count ← decode_whole amount
+      if not (count ≟ length lines) then Left "Incorrect shopping list line count" else do
+        picks ← traverse decode_pick lines
+        let keys = map (\pick ⇒ (pick.pick_store, pick.pick_sku)) picks
+        if length keys ≟ length (nub keys) then Right picks else Left "Duplicate shopping list item"
+    _ ⇒ Left "Unsupported or incomplete shopping list"

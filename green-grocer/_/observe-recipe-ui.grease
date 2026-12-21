@@ -148,5 +148,107 @@ device shell -T -n "CLASSPATH=$remote/hash-observer.dex:$remote/callback.dex" ap
 rg -x -F 'PASS native recipe background and button pixels visible' "$output/cold-pixels.stdout"
 device exec-out run-as "$package" cat "files/recipes/$filename" > "$output/reopened.recipe"
 cmp "$output/saved.recipe" "$output/reopened.recipe"
-printf 'recipe_screen_ART\t32_PASS\nsource_UI_mutants\t3_REJECTED\nnative_UTF16_transport\tPASS\ncompiled_transport_mutant\tREJECTED\ninstalled_native_recipe_UI\tPASS\nfile_result_callback\tINJECTED_SDK_FILE_URI_PASS\nservings_and_pantry_touch\tPASS\nmissing_store_review\tREFUSED\nprivate_recipe_file\tEXACT_UTF8_PASS\ncold_process_reopen\tPASS\nretailer_writes\tNOT_RUN\nphysical_A1\tNOT_RUN\nphysical_C67\tNOT_RUN\nproducer_approval\tNOT_RUN\n' > "$output/result.tsv"
-printf '\033[32mPASS\033[0m installed recipe UI and private-file reopening on API%s x86_64 emulator\n' "$api"
+
+# The view hashes bind installed output to the checked projections. These
+# independent literals bind the projections to the fixture math and stock.
+var views = "$inputs/observer/assets/expected"
+proc shopping_values(name, total, rice) {
+  rg -q -F "Sample total $total" "$views/$name.view"
+  rg -q -F 'Indian grocery' "$views/$name.view"
+  rg -q -F 'Long-grain basmati rice · 10 lb bag' "$views/$name.view"
+  rg -q -F "$rice" "$views/$name.view"
+  rg -q -F '9:shop-less6:indian4:0001' "$views/$name.view"
+}
+shopping_values shop-mixed '$55.97' '2 × $18.99 = $37.98'
+shopping_values shop-failed-save '$55.97' '2 × $18.99 = $37.98'
+shopping_values shop-rice-less '$36.98' '1 × $18.99 = $18.99'
+shopping_values shop-rice-only '$18.99' '1 × $18.99 = $18.99'
+shopping_values shop-reopened '$18.99' '1 × $18.99 = $18.99'
+for phase in shop-mixed shop-failed-save shop-rice-less {
+  rg -q -F 'Carpenter Bros. Hardware' "$views/$phase.view"
+  rg -q -F 'Fan leaf rake, 24 in · 1 rake' "$views/$phase.view"
+  rg -q -F '1 × $17.99 = $17.99' "$views/$phase.view"
+  rg -q -F '9:shop-less8:hardware4:0001' "$views/$phase.view"
+}
+for phase in shop-rice-only shop-reopened {
+  if rg -q -F '9:shop-less8:hardware4:0001' "$views/$phase.view" {
+    echo 'FAIL removed hardware SKU still appears in shopping list' >&2
+    exit 1
+  }
+}
+rg -q -F 'Guavas' "$views/shop-produce.view"
+rg -q -F 'Availability unknown · SKU 0019' "$views/shop-produce.view"
+rg -q -F 'Fresh curry leaves' "$views/shop-produce.view"
+rg -q -F 'Sold out · SKU 0028' "$views/shop-produce.view"
+for sku in 0019 0028 {
+  if rg -q -F "8:shop-add6:indian4:$sku" "$views/shop-produce.view" {
+    echo "FAIL unavailable grocery $sku has an Add control" >&2
+    exit 1
+  }
+}
+
+proc shopping_phase(mode) {
+  device shell -T -n am force-stop "$package"
+  try {
+    timeout 240 "$adb" -s "$serial" shell -T -n am instrument -w -r -e shopping_phase "$mode" \
+      org.isomorphisms.greengrocer.acceptance/acceptance.RecipeObserver \
+      > "$output/shopping-$mode.txt" 2> "$output/shopping-$mode.stderr"
+  }
+  var result = _error.code
+  printf '%s\n' "$result" > "$output/shopping-$mode.exit"
+  device logcat -d -v threadtime > "$output/shopping-$mode.logcat"
+  cat "$output/shopping-$mode.txt"
+  test "$result" = 0
+  rg -x -F 'INSTRUMENTATION_CODE: -1' "$output/shopping-$mode.txt"
+  rg -F "PASS installed two-store shopping touch phase $mode" "$output/shopping-$mode.txt"
+  tr -d '\r' < "$output/shopping-$mode.txt" \
+    | sed -n 's/^INSTRUMENTATION_RESULT: target_pid=\([0-9]*\)$/\1/p' \
+    > "$output/shopping-$mode.pid"
+  rg -x '^[1-9][0-9]*$' "$output/shopping-$mode.pid"
+}
+proc shopping_screenshot(mode, phase) {
+  var image = "$output/shopping-$mode-$phase.png"
+  device exec-out run-as "$package" cat "cache/gg-$phase.png" > "$image"
+  test "$(od -An -tx1 -N8 "$image" | tr -d ' \n')" = 89504e470d0a1a0a
+}
+var trip = 'files/recipes/shopping-list.trip'
+# The preceding recipe trip leaves a restored recipe and its startup
+# notice. Start the independent shopping trip with fresh fixture data.
+device shell -T -n pm clear "$package" | tr -d '\r' > "$output/shopping-clear-start.txt"
+rg -x -F 'Success' "$output/shopping-clear-start.txt"
+shopping_phase seed
+shopping_screenshot seed shop-mixed
+shopping_screenshot seed shop-produce
+device exec-out run-as "$package" cat "$trip" > "$output/shopping-seeded.trip"
+test -s "$output/shopping-seeded.trip"
+
+# Keep the completed trip readable. Block destination writes in both the
+# older backup-based AtomicFile and the newer staging-file implementation.
+device shell -T -n run-as "$package" chmod 400 "$trip"
+device shell -T -n run-as "$package" chmod 500 files/recipes
+shopping_phase failed
+device shell -T -n run-as "$package" chmod 700 files/recipes
+device shell -T -n run-as "$package" chmod 600 "$trip"
+shopping_screenshot failed shop-failed-save
+device exec-out run-as "$package" cat "$trip" > "$output/shopping-after-failed.trip"
+cmp "$output/shopping-seeded.trip" "$output/shopping-after-failed.trip"
+
+shopping_phase edit
+shopping_screenshot edit shop-mixed
+shopping_screenshot edit shop-rice-less
+shopping_screenshot edit shop-rice-only
+device exec-out run-as "$package" cat "$trip" > "$output/shopping-edited.trip"
+test -s "$output/shopping-edited.trip"
+if cmp -s "$output/shopping-seeded.trip" "$output/shopping-edited.trip" {
+  echo 'FAIL successful shopping edits did not update the saved trip' >&2
+  exit 1
+}
+shopping_phase reopen
+shopping_screenshot reopen shop-reopened
+device exec-out run-as "$package" cat "$trip" > "$output/shopping-reopened.trip"
+cmp "$output/shopping-edited.trip" "$output/shopping-reopened.trip"
+test "$(cat "$output/shopping-seed.pid" "$output/shopping-failed.pid" \
+  "$output/shopping-edit.pid" "$output/shopping-reopen.pid" | sort -u | wc -l)" -eq 4
+
+printf 'recipe_screen_ART\t37_PASS\nsource_UI_mutants\t3_REJECTED\nnative_UTF16_transport\tPASS\ncompiled_transport_mutant\tREJECTED\ninstalled_native_recipe_UI\tPASS\ninstalled_storefront_touch\tPASS\nshopping_list_mixed_total\t5597_CENTS\nshopping_list_failed_save\tRETAINED\nshopping_list_remove\t3698_THEN_1899_CENTS\nshopping_list_cold_reopen\tEXACT\nfile_result_callback\tINJECTED_SDK_FILE_URI_PASS\nservings_and_pantry_touch\tPASS\nmissing_store_review\tREFUSED\nprivate_recipe_file\tEXACT_UTF8_PASS\ncold_process_reopen\tPASS\nretailer_writes\tNOT_RUN\nphysical_A1\tNOT_RUN\nphysical_C67\tNOT_RUN\nproducer_approval\tNOT_RUN\n' > "$output/result.tsv"
+printf '\033[32mPASS\033[0m installed recipe and shopping UI, with private-file reopening on API%s x86_64 emulator\n' "$api"

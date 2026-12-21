@@ -9,7 +9,10 @@ ingredients. [Catalog data and sources](storefront/README.md) describe the
 
 Open Recipes to create or import a recipe, adjust servings and deduct pantry
 stock. Recipes retain their sources and save as strict UTF-8 files with atomic
-replacement. The sample shopping list lasts for the app process.
+replacement. Shopping-list edits also save atomically and the current trip
+reopens after the app process ends. A changed pack or price keeps its previous
+values until the shopper accepts the new details. Missing products stay on the
+list until the shopper removes them.
 
 Idriç owns all recipe and shopping decisions. C renders model-supplied text,
 handles touch geometry, and transports bytes; the recipe candidate does not
@@ -27,8 +30,8 @@ asks before discarding changes. Saved recipes change only after durable save.
 The store catalogs and prices are offline fixtures. Recipe review still requires resolved product matches.
 [recipe-idric.md](recipe-idric.md) describes the wider exact planner;
 [recipe-files.md](recipe-files.md) describes its storage adapter. The model has
-52 host cases, the recipe codec has 24, and the native screen/session layer has
-32, and the editor adds 37, with independent source-mutation controls and separate Android checks.
+52 host cases, the recipe codec has 24, and the screen/session and editor
+suites have 37 each, with independent source mutations and Android checks.
 
 ## Historical C cart specimen
 
