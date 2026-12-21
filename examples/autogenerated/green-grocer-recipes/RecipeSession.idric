@@ -2,6 +2,8 @@ module RecipeSession
 
 import RecipeShopping
 import RecipeStorage
+import ShoppingTrip
+import StorefrontModel
 import Data.List
 import Data.Text
 
@@ -215,26 +217,25 @@ decode_screen text = do
     ["cart"] ⇒ Right cart_screen
     _ ⇒ Left "Invalid session screen"
 
-encode_pick : (Text, Text, Number) → Text
-encode_pick (shop, sku, quantity) = encode_fields [shop, sku, show quantity]
-
-decode_pick : Text → Either Text (Text, Text, Number)
-decode_pick encoded = do
+decode_old_pick : Text → Either Text TripPick
+decode_old_pick encoded = do
   fields ← decode_fields encoded
   case fields of
     [shop, sku, amount] ⇒ do
       packs ← decode_whole amount
-      if packs > 0 then Right (shop, sku, packs) else Left "Empty shopping list line"
+      case lookup_item shop sku of
+        Just item ⇒ if packs > 0 then Right (pick_item item packs) else Left "Empty shopping list line"
+        Nothing ⇒ Left "Unknown item in old shopping list"
     _ ⇒ Left "Invalid shopping list line"
 
 encode_session state = encode_fields
-  ["green-grocer-session-v2", encode_list encode_recipe state.saved_recipes,
+  ["green-grocer-session-v3", encode_list encode_recipe state.saved_recipes,
    encode_list encode_selection state.selections, encode_list encode_pantry state.pantry,
    encode_optional encode_store state.selected_store, encode_list encode_choice state.store_choices,
    encode_list encode_match state.approved_matches, encode_list encode_product state.fresh_products,
    encode_screen state.screen, encode_list encode_screen state.previous_screens,
    encode_boolean state.review_approved, state.notice, show state.store_month,
-   encode_boolean state.use_sample_history, encode_list encode_pick state.picked_packs]
+   encode_boolean state.use_sample_history, encode_trip state.picked_packs]
 
 decode_session text = do
   fields ← decode_fields text
@@ -242,8 +243,12 @@ decode_session text = do
         "green-grocer-session-v1" :: old ⇒ "green-grocer-session-v2" :: (old ++ ["0", "yes", ""])
         other ⇒ other
   case upgraded of
-    ["green-grocer-session-v2", recipes, selections, pantry, store, choices,
+    [version, recipes, selections, pantry, store, choices,
      matches, products, screen, previous, reviewed, notice, month, sample, picks] ⇒ do
+      amounts ← case version of
+        "green-grocer-session-v2" ⇒ decode_list decode_old_pick picks
+        "green-grocer-session-v3" ⇒ decode_trip picks
+        _ ⇒ Left "Unsupported recipe session version"
       saved ← decode_list decode_recipe recipes
       selected ← decode_list decode_selection selections
       owned ← decode_list decode_pantry pantry
@@ -256,6 +261,5 @@ decode_session text = do
       review ← decode_boolean reviewed
       calendar ← decode_whole month
       enabled ← decode_boolean sample
-      amounts ← decode_list decode_pick picks
       Right (Shopping saved selected owned default_store by_ingredient approved observed page history review notice calendar enabled amounts)
     _ ⇒ Left "Unsupported or incomplete recipe session"

@@ -3,6 +3,7 @@ module RecipeScreen
 import RecipeShopping
 import RecipeStorage
 import StorefrontModel
+import ShoppingTrip
 import Data.Maybe
 import Data.List
 import Data.Text
@@ -114,10 +115,11 @@ stores_rows =
    Row "" [control "Indian grocery" ["shelf", "indian", ""]],
    Row "" [control "Shopping list" ["shop-list"], control "Recipes" ["recipes"]]]
 
+find_pick : Text → Text → ShoppingState → Maybe TripPick
+find_pick shop sku state = find (is_pick shop sku) state.picked_packs
+
 pack_quantity : Text → Text → ShoppingState → Number
-pack_quantity shop sku state = case find (\(merchant, code, _) ⇒ merchant ≟ shop && code ≟ sku) state.picked_packs of
-  Just (_, _, quantity) ⇒ quantity
-  Nothing ⇒ 0
+pack_quantity shop sku state = maybe 0 pick_packs (find_pick shop sku state)
 
 availability_text : ShelfItem → Text
 availability_text item = case item.available_units of
@@ -127,9 +129,12 @@ availability_text item = case item.available_units of
 
 pick_buttons : ShoppingState → ShelfItem → List RecipeControl
 pick_buttons state item =
-  let quantity = pack_quantity item.merchant item.sku state
+  let pick = find_pick item.merchant item.sku state
+      quantity = maybe 0 pick_packs pick
+      differs = maybe False (details_changed item) pick
       plus = case item.available_units of
-        Just available ⇒ if quantity < available then [control "Add one" ["shop-add", item.merchant, item.sku]] else []
+        Just available ⇒ if not differs && quantity < available
+          then [control "Add one" ["shop-add", item.merchant, item.sku]] else []
         Nothing ⇒ []
       less = if quantity > 0 then [control "Remove one" ["shop-less", item.merchant, item.sku]] else []
   in plus ++ less
@@ -174,32 +179,57 @@ profile_page shop state =
         Row (if state.use_sample_history then "Used for this display" else "History off") []] ++
        map receipt (purchase_history shop))
 
+pick_row : ShoppingState → TripPick → Maybe ShelfItem → RecipeRow
+pick_row state pick current =
+  let saved = pick.pick_name ++ " · " ++ pick.pick_unit ++ "\n" ++ show pick.pick_packs ++
+        " × " ++ price_text pick.pick_cents ++ " = " ++ price_text (pick.pick_packs × pick.pick_cents)
+      remove = control "Remove one" ["shop-less", pick.pick_store, pick.pick_sku]
+  in case current of
+    Nothing ⇒ Row (saved ++ "\nSKU " ++ pick.pick_sku ++ " is missing from this catalog") [remove]
+    Just item ⇒ if details_changed item pick
+      then Row (saved ++ "\nNow " ++ price_text item.cents ++ " / " ++ item.selling_unit)
+        [remove, control "Use current details" ["shop-review", pick.pick_store, pick.pick_sku]]
+      else Row saved (pick_buttons state item)
+
 list_rows : ShoppingState → List RecipeRow
 list_rows state =
-  let resolved : List (ShelfItem, Number)
-      resolved = mapMaybe (\(shop, sku, quantity) ⇒ map (\item ⇒ (item, quantity))
-        (lookup_item shop sku)) state.picked_packs
-      line : (ShelfItem, Number) → RecipeRow
-      line = \(item, quantity) ⇒ Row (item_name item ++ " · " ++ selling_unit item ++ "\n" ++
-        show quantity ++ " × " ++ price_text (cents item) ++ " = " ++ price_text (quantity × cents item))
-        (pick_buttons state item)
+  let picks = state.picked_packs
+      current : TripPick → Maybe ShelfItem
+      current = \pick ⇒ lookup_item pick.pick_store pick.pick_sku
+      needs_review = any (\pick ⇒ maybe True (\item ⇒ details_changed item pick) (current pick)) picks
       section : Text → List RecipeRow
-      section = \shop ⇒ let items = filter (\entry ⇒ merchant (fst entry) ≟ shop) resolved in
-        if null items then [] else Row (shop_name shop) [] :: map line items
-      list_cents = sum (map (\(item, quantity) ⇒ quantity × cents item) resolved)
-  in [Row (if null resolved then "Your shopping list is empty" else "Sample total " ++ price_text list_cents)
+      section = \shop ⇒ let items = filter (\pick ⇒ pick.pick_store ≟ shop) picks in
+        if null items then [] else Row (shop_name shop) [] :: map (\pick ⇒ pick_row state pick (current pick)) items
+      list_cents = sum (map (\pick ⇒ pick.pick_packs × pick.pick_cents) picks)
+      total_label = if needs_review then "Last reviewed sample total " else "Sample total "
+  in [Row (if null picks then "Your shopping list is empty" else total_label ++ price_text list_cents)
         [control "Stores" ["stores"]]] ++ concatMap section ["hardware", "indian"]
 
+replace_pick : Maybe TripPick → Text → Text → ShoppingState → ShoppingState
+replace_pick next shop sku state =
+  let retained = filter (not . is_pick shop sku) state.picked_packs
+  in { picked_packs := maybe retained (\pick ⇒ pick :: retained) next,
+       notice := "Shopping list updated" } state
+
+-- activate_control admits only actions presently offered by the checked view.
 change_pick : Bool → Text → Text → ShoppingState → ShoppingState
-change_pick increase shop sku state = case lookup_item shop sku of
+change_pick True shop sku state = case lookup_item shop sku of
   Nothing ⇒ state
   Just item ⇒
-    let quantity = pack_quantity shop sku state
-        next = if increase then S quantity else minus quantity 1
-        retained = filter (\(merchant, code, _) ⇒ not (merchant ≟ shop && code ≟ sku)) state.picked_packs
-    in if increase && next > fromMaybe 0 item.available_units then state else
-       { picked_packs := (if next > 0 then (shop,sku,next) :: retained else retained),
-         notice := "Shopping list updated" } state
+    let next = case find_pick shop sku state of
+          Nothing ⇒ pick_item item 1
+          Just pick ⇒ { pick_packs := S pick.pick_packs } pick
+    in replace_pick (Just next) shop sku state
+change_pick False shop sku state = case find_pick shop sku state of
+  Nothing ⇒ state
+  Just pick ⇒ case pick.pick_packs of
+    S (S previous) ⇒ replace_pick (Just ({ pick_packs := S previous } pick)) shop sku state
+    _ ⇒ replace_pick Nothing shop sku state
+
+review_pick : Text → Text → ShoppingState → ShoppingState
+review_pick shop sku state = case (lookup_item shop sku, find_pick shop sku state) of
+  (Just item, Just pick) ⇒ replace_pick (Just (pick_item item pick.pick_packs)) shop sku state
+  _ ⇒ state
 
 export
 recipe_view : ShoppingState → RecipeView
@@ -286,6 +316,7 @@ activate_control token state = if not (visible_action token state)
     Right ["shop-list"] ⇒ transition (go_to local_list) ({ notice := "" } state)
     Right ["shop-add", shop, sku] ⇒ change_pick True shop sku state
     Right ["shop-less", shop, sku] ⇒ change_pick False shop sku state
+    Right ["shop-review", shop, sku] ⇒ review_pick shop sku state
     Right ["stores"] ⇒ transition (go_to stores_screen) state
     Right ["review"] ⇒ transition (go_to cart_screen) state
     Right ["back"] ⇒ transition go_back state

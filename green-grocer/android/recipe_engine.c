@@ -20,7 +20,7 @@ static struct {
     jobject loader;
     jclass generated;
     jstring session;
-    jmethodID start, valid, view, action, restore, import, hash, can_go_back;
+    jmethodID start, valid, view, action, restore, restore_trip, import, hash, can_go_back;
     jmethodID effectful, merge, input, snapshot, replace;
     ALooper *looper;
     uint64_t revision;
@@ -117,6 +117,8 @@ static bool load_asset(JNIEnv *env, ANativeActivity *activity) {
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.restore = (*env)->GetStaticMethodID(env, generated, "recipe_session_restore",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    runtime.restore_trip = (*env)->GetStaticMethodID(env, generated, "recipe_session_restore_trip",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.import = (*env)->GetStaticMethodID(env, generated, "recipe_session_import",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.can_go_back = (*env)->GetStaticMethodID(env, generated, "recipe_session_can_go_back", "(Ljava/lang/String;)Z");
@@ -134,7 +136,8 @@ static bool load_asset(JNIEnv *env, ANativeActivity *activity) {
     if (exception(env, "recipe export descriptors") || string_type == NULL) goto done;
     runtime.hash = (*env)->GetMethodID(env, string_type, "hashCode", "()I");
     success = !exception(env, "view hash descriptor") && runtime.start != NULL && runtime.valid != NULL &&
-        runtime.view != NULL && runtime.action != NULL && runtime.restore != NULL && runtime.import != NULL &&
+        runtime.view != NULL && runtime.action != NULL && runtime.restore != NULL &&
+        runtime.restore_trip != NULL && runtime.import != NULL &&
         runtime.hash != NULL && runtime.can_go_back != NULL && runtime.effectful != NULL &&
         runtime.merge != NULL && runtime.input != NULL && runtime.snapshot != NULL && runtime.replace != NULL;
 done:
@@ -197,10 +200,17 @@ bool gg_recipe_engine_open(gg_recipe_engine *engine, ANativeActivity *activity,
         struct tm local;
         jint month = now != (time_t)-1 && localtime_r(&now, &local) != NULL ? local.tm_mon + 1 : 0;
         jstring initial = (*engine->env)->CallStaticObjectMethod(engine->env, runtime.generated, runtime.start, month);
-        if (!exception(engine->env, "new recipe session") && present(engine->env, initial, view, true)) {
-            runtime.vm = engine->vm;
-            memcpy(runtime.directory, engine->directory, (size_t)length + 1);
-            success = restore_directory(engine, view);
+        if (!exception(engine->env, "new recipe session") && present(engine->env, initial, view, true) &&
+            restore_directory(engine, view)) {
+            jstring location = (*engine->env)->NewStringUTF(engine->env, engine->directory);
+            jstring restored = location == NULL ? NULL : (*engine->env)->CallStaticObjectMethod(
+                engine->env, runtime.generated, runtime.restore_trip, runtime.session, location);
+            success = !exception(engine->env, "restore shopping list") &&
+                present(engine->env, restored, view, true);
+            if (success) {
+                runtime.vm = engine->vm;
+                memcpy(runtime.directory, engine->directory, (size_t)length + 1);
+            }
         }
     }
     if (!success && runtime.vm == NULL) {

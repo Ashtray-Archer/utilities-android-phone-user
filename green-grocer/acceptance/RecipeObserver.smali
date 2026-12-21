@@ -2,6 +2,8 @@
 .super Landroid/app/Instrumentation;
 .field private automation:Landroid/app/UiAutomation;
 .field private activity:Landroid/app/Activity;
+.field private shopping_phase:Ljava/lang/String;
+.field private rejected_capture:Landroid/graphics/Bitmap;
 .field private static down_time:J
 
 .method public constructor <init>()V
@@ -117,20 +119,38 @@
     const-string v1, "logcat -d -v raw -s GGRecipeView:I GGRecipeBounds:I"
     invoke-direct {p0, v1}, Lacceptance/RecipeObserver;->shell(Ljava/lang/String;)Ljava/lang/String;
     move-result-object v1
+    const-string v9, "expected projection missing"
     invoke-virtual {v1, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
     move-result v6
     if-eqz v6, :wait
+    const-string v9, "native control bounds missing"
     const-string v6, "control=0 x="
     invoke-virtual {v1, v6}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
     move-result v6
-    if-nez v6, :passed
+    if-eqz v6, :wait
+    # Bounds are printed before the frame posts. Keep the existing settling
+    # interval before sampling and retry if the display is still unready.
+    const-wide/16 v4, 250
+    invoke-static {v4, v5}, Landroid/os/SystemClock;->sleep(J)V
+    invoke-direct {p0, p1}, Lacceptance/RecipeObserver;->capture_ready(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v9
+    if-eqz v9, :passed
   :wait
     invoke-static {}, Landroid/os/SystemClock;->uptimeMillis()J
     move-result-wide v4
     cmp-long v6, v4, v2
     if-ltz v6, :sleep
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->save_rejected_capture()V
     const-string v0, "FAIL expected view "
     invoke-virtual {v0, p1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    const-string v6, " ("
+    invoke-virtual {v0, v6}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    invoke-virtual {v0, v9}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    const-string v6, ")"
+    invoke-virtual {v0, v6}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
     move-result-object v0
     invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
   :sleep
@@ -138,9 +158,6 @@
     invoke-static {v4, v5}, Landroid/os/SystemClock;->sleep(J)V
     goto :again
   :passed
-    const-wide/16 v4, 250
-    invoke-static {v4, v5}, Landroid/os/SystemClock;->sleep(J)V
-    invoke-direct {p0, p1}, Lacceptance/RecipeObserver;->screenshot(Ljava/lang/String;)V
     new-instance v7, Landroid/os/Bundle;
     invoke-direct {v7}, Landroid/os/Bundle;-><init>()V
     const-string v8, "phase"
@@ -187,17 +204,81 @@
     return-void
 .end method
 
-.method private screenshot(Ljava/lang/String;)V
-    .registers 8
+.method private focused_window()Z
+    .registers 2
+    iget-object v0, p0, Lacceptance/RecipeObserver;->activity:Landroid/app/Activity;
+    invoke-virtual {v0}, Landroid/app/Activity;->hasWindowFocus()Z
+    move-result v0
+    return v0
+.end method
+
+# A native layout log precedes posting its Surface. Poll for the focused,
+# composited app within the same deadline as the projection and bounds.
+.method private capture_ready(Ljava/lang/String;)Ljava/lang/String;
+    .registers 5
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->focused_window()Z
+    move-result v0
+    if-nez v0, :capture
+    const-string v0, "app window lacks input focus"
+    return-object v0
+  :capture
     iget-object v0, p0, Lacceptance/RecipeObserver;->automation:Landroid/app/UiAutomation;
     invoke-virtual {v0}, Landroid/app/UiAutomation;->takeScreenshot()Landroid/graphics/Bitmap;
     move-result-object v0
     if-nez v0, :image
-    const-string v4, "FAIL installed recipe screenshot"
-    invoke-static {v4}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
+    const-string v0, "display capture returned no bitmap"
+    return-object v0
   :image
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->focused_window()Z
+    move-result v1
+    if-nez v1, :colors
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->remember_rejected_capture(Landroid/graphics/Bitmap;)V
+    const-string v0, "app window lost input focus during capture"
+    return-object v0
+  :colors
     invoke-static {v0}, Lacceptance/RecipeObserver;->visible_canvas(Landroid/graphics/Bitmap;)Z
-    move-result v5
+    move-result v1
+    if-nez v1, :save
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->remember_rejected_capture(Landroid/graphics/Bitmap;)V
+    const-string v0, "native background and button pixels missing"
+    return-object v0
+  :save
+    const/4 v1, 0
+    invoke-direct {p0, v1}, Lacceptance/RecipeObserver;->remember_rejected_capture(Landroid/graphics/Bitmap;)V
+    invoke-direct {p0, p1, v0}, Lacceptance/RecipeObserver;->write_screenshot(Ljava/lang/String;Landroid/graphics/Bitmap;)Z
+    move-result v0
+    if-nez v0, :done
+    const-string v0, "visible screenshot PNG encoding failed"
+    return-object v0
+  :done
+    const/4 v0, 0
+    return-object v0
+.end method
+
+.method private remember_rejected_capture(Landroid/graphics/Bitmap;)V
+    .registers 3
+    iget-object v0, p0, Lacceptance/RecipeObserver;->rejected_capture:Landroid/graphics/Bitmap;
+    if-eqz v0, :store
+    invoke-virtual {v0}, Landroid/graphics/Bitmap;->recycle()V
+  :store
+    iput-object p1, p0, Lacceptance/RecipeObserver;->rejected_capture:Landroid/graphics/Bitmap;
+    return-void
+.end method
+
+.method private save_rejected_capture()V
+    .registers 4
+    iget-object v0, p0, Lacceptance/RecipeObserver;->rejected_capture:Landroid/graphics/Bitmap;
+    if-eqz v0, :done
+    const/4 v1, 0
+    iput-object v1, p0, Lacceptance/RecipeObserver;->rejected_capture:Landroid/graphics/Bitmap;
+    const-string v1, "failure"
+    invoke-direct {p0, v1, v0}, Lacceptance/RecipeObserver;->write_screenshot(Ljava/lang/String;Landroid/graphics/Bitmap;)Z
+  :done
+    return-void
+.end method
+
+.method private write_screenshot(Ljava/lang/String;Landroid/graphics/Bitmap;)Z
+    .registers 7
     invoke-virtual {p0}, Landroid/app/Instrumentation;->getTargetContext()Landroid/content/Context;
     move-result-object v1
     invoke-virtual {v1}, Landroid/content/Context;->getCacheDir()Ljava/io/File;
@@ -214,19 +295,11 @@
     invoke-direct {v1, v3}, Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
     sget-object v2, Landroid/graphics/Bitmap$CompressFormat;->PNG:Landroid/graphics/Bitmap$CompressFormat;
     const/16 v3, 100
-    invoke-virtual {v0, v2, v3, v1}, Landroid/graphics/Bitmap;->compress(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z
+    invoke-virtual {p2, v2, v3, v1}, Landroid/graphics/Bitmap;->compress(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z
     move-result v2
     invoke-virtual {v1}, Ljava/io/FileOutputStream;->close()V
-    invoke-virtual {v0}, Landroid/graphics/Bitmap;->recycle()V
-    if-nez v2, :encoded
-    const-string v0, "FAIL recipe screenshot encoding"
-    invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
-  :encoded
-    if-nez v5, :done
-    const-string v0, "FAIL native recipe pixels missing from screenshot"
-    invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
-  :done
-    return-void
+    invoke-virtual {p2}, Landroid/graphics/Bitmap;->recycle()V
+    return v2
 .end method
 
 # Captured API34 RGB values have lower precision than the painted RGB values:
@@ -330,6 +403,17 @@
     return-void
 .end method
 
+.method private require_touch_focus()V
+    .registers 2
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->focused_window()Z
+    move-result v0
+    if-nez v0, :done
+    const-string v0, "FAIL native recipe touch target lacks input focus"
+    invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
+  :done
+    return-void
+.end method
+
 .method private tap(II)V
     .registers 12
     const/4 v8, 0
@@ -342,7 +426,8 @@
     const-string v1, " control="
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     invoke-virtual {v0, p2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
-    const-string v1, " x=([0-9]+) y=([0-9]+)"
+    # The target row can be above the viewport after visiting a department.
+    const-string v1, " x=([0-9]+) y=(-?[0-9]+)"
     invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
     move-result-object v0
@@ -371,9 +456,7 @@
     move-result v2
     goto :again
   :coordinates
-    if-ltz v1, :missing
-    if-gez v2, :visible
-  :missing
+    if-gez v1, :visible
     const-string v0, "FAIL missing native recipe touch bounds"
     invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
   :visible
@@ -402,6 +485,7 @@
     add-int/2addr v2, v0
     int-to-float v1, v1
     int-to-float v2, v2
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->require_touch_focus()V
     invoke-direct {p0}, Lacceptance/RecipeObserver;->clear()V
     iget-object v0, p0, Lacceptance/RecipeObserver;->automation:Landroid/app/UiAutomation;
     const/4 v3, 0
@@ -477,6 +561,7 @@
     int-to-float v5, v5
     int-to-float v3, v3
     int-to-float v4, v4
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->require_touch_focus()V
     iget-object v0, p0, Lacceptance/RecipeObserver;->automation:Landroid/app/UiAutomation;
     const/4 v1, 0
     invoke-static {v0, v1, v5, v3}, Lacceptance/RecipeObserver;->inject(Landroid/app/UiAutomation;IFF)V
@@ -535,6 +620,12 @@
 .method public onCreate(Landroid/os/Bundle;)V
     .registers 3
     invoke-super {p0, p1}, Landroid/app/Instrumentation;->onCreate(Landroid/os/Bundle;)V
+    if-eqz p1, :start
+    const-string v0, "shopping_phase"
+    invoke-virtual {p1, v0}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    iput-object v0, p0, Lacceptance/RecipeObserver;->shopping_phase:Ljava/lang/String;
+  :start
     invoke-virtual {p0}, Landroid/app/Instrumentation;->start()V
     return-void
 .end method
@@ -595,25 +686,123 @@
     return-void
 .end method
 
+.method private tap_and_expect(IILjava/lang/String;)V
+    .registers 4
+    invoke-direct {p0, p1, p2}, Lacceptance/RecipeObserver;->tap(II)V
+    invoke-direct {p0, p3}, Lacceptance/RecipeObserver;->expect(Ljava/lang/String;)V
+    return-void
+.end method
+
+.method private seed_shopping_list()V
+    .registers 4
+    const/4 v0, 0
+    invoke-direct {p0, v0, v0}, Lacceptance/RecipeObserver;->tap(II)V
+    const-string v0, "hardware-"
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect_store(Ljava/lang/String;)V
+    const/4 v0, 1
+    const/4 v1, 0
+    const-string v2, "shop-hardware-all"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 3
+    const-string v2, "shop-hardware-one"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 0
+    const-string v2, "stores-home"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 1
+    invoke-direct {p0, v0, v1}, Lacceptance/RecipeObserver;->tap(II)V
+    const-string v0, "indian-"
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect_store(Ljava/lang/String;)V
+    const/4 v0, 1
+    const-string v2, "shop-indian-all"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 3
+    const-string v2, "shop-indian-one"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const-string v2, "shop-indian-two"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 2
+    const-string v2, "shop-departments"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 7
+    const-string v2, "shop-produce"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 0
+    const/4 v1, 1
+    const-string v2, "shop-mixed"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+.end method
+
+.method private observe_shopping(Ljava/lang/String;)V
+    .registers 5
+    const-string v0, "seed"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :edit
+    invoke-direct {p0}, Lacceptance/RecipeObserver;->seed_shopping_list()V
+    return-void
+  :edit
+    const-string v0, "failed"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :retry
+    const/4 v0, 2
+    const/4 v1, 0
+    const-string v2, "shop-mixed"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 4
+    const/4 v1, 1
+    const-string v2, "shop-failed-save"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+  :retry
+    const-string v0, "edit"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :reopen
+    const/4 v0, 2
+    const/4 v1, 0
+    const-string v2, "shop-mixed"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 4
+    const/4 v1, 1
+    const-string v2, "shop-rice-less"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    const/4 v0, 2
+    const-string v2, "shop-rice-only"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+  :reopen
+    const-string v0, "reopen"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :invalid
+    const/4 v0, 2
+    const/4 v1, 0
+    const-string v2, "shop-reopened"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
+    return-void
+  :invalid
+    const-string v0, "FAIL unknown shopping observation phase"
+    invoke-static {v0}, Lacceptance/RecipeObserver;->fail(Ljava/lang/String;)V
+    return-void
+.end method
+
 .method public onStart()V
     .registers 9
   :start
-    invoke-virtual {p0}, Landroid/app/Instrumentation;->getUiAutomation()Landroid/app/UiAutomation;
-    move-result-object v0
-    iput-object v0, p0, Lacceptance/RecipeObserver;->automation:Landroid/app/UiAutomation;
-    invoke-direct {p0}, Lacceptance/RecipeObserver;->clear()V
-    new-instance v0, Landroid/content/Intent;
-    invoke-direct {v0}, Landroid/content/Intent;-><init>()V
-    const-string v1, "org.isomorphisms.greengrocer"
-    const-string v2, "org.isomorphisms.greengrocer.RecipeActivity"
-    invoke-virtual {v0, v1, v2}, Landroid/content/Intent;->setClassName(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;
-    const/high16 v1, 0x10000000
-    invoke-virtual {v0, v1}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;
-    invoke-virtual {p0, v0}, Landroid/app/Instrumentation;->startActivitySync(Landroid/content/Intent;)Landroid/app/Activity;
-    move-result-object v0
-    iput-object v0, p0, Lacceptance/RecipeObserver;->activity:Landroid/app/Activity;
+    invoke-virtual {p0}, Lacceptance/RecipeObserver;->editor_launch()V
     const-string v0, "stores-home"
     invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect(Ljava/lang/String;)V
+    iget-object v0, p0, Lacceptance/RecipeObserver;->shopping_phase:Ljava/lang/String;
+    if-eqz v0, :recipes
+    invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->observe_shopping(Ljava/lang/String;)V
+    const-string v2, "PASS installed two-store shopping touch phase "
+    invoke-virtual {v2, v0}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v2
+    goto/16 :passed
+  :recipes
     const/4 v0, 0
     invoke-direct {p0, v0, v0}, Lacceptance/RecipeObserver;->tap(II)V
     const-string v0, "hardware-"
@@ -689,11 +878,16 @@
     invoke-direct {p0, v0, v0}, Lacceptance/RecipeObserver;->tap(II)V
     const-string v0, "saved"
     invoke-direct {p0, v0}, Lacceptance/RecipeObserver;->expect(Ljava/lang/String;)V
+    const-string v2, "PASS installed native recipe import callback, selection, servings, pantry, review refusal, back and save\n"
+  :passed
     new-instance v0, Landroid/os/Bundle;
     invoke-direct {v0}, Landroid/os/Bundle;-><init>()V
     const-string v1, "stream"
-    const-string v2, "PASS installed native recipe import callback, selection, servings, pantry, review refusal, back and save\n"
     invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V
+    const-string v1, "target_pid"
+    invoke-static {}, Landroid/os/Process;->myPid()I
+    move-result v2
+    invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putInt(Ljava/lang/String;I)V
     const/4 v1, -1
     invoke-virtual {p0, v1, v0}, Landroid/app/Instrumentation;->finish(ILandroid/os/Bundle;)V
   :end
