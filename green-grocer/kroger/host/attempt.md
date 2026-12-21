@@ -2,7 +2,8 @@
 
 This is the Grease and ICU entry point for Green Grocer. An explicit search,
 one page or a detail request returns a single framed list of locations or
-offers for the shopping session. The host owns application authorization.
+offers for the shopping session. A single-product plan returns a readable
+pack and cost report. The host owns application authorization.
 The Android package never receives a client secret.
 
 ## Type sketch and effects
@@ -16,7 +17,7 @@ The Android package never receives a client secret.
   and a fixed test value. No free-form host or path is accepted.
 * The client obtains one application token with ICU over HTTP(S), checks its
   lifetime, submits one authorized GET and passes the response to KrogerJson.
-  It emits only the KrogerWire projection. Failed requests, invalid IDs and
+  It emits a KrogerWire projection or a plan report. Failed requests, invalid IDs and
   missing credentials produce generic diagnostics. Nothing retries a quota
   failure or starts a new page automatically.
 * Idriç uses the Chez host backend and the ICU Response library with Idric-Net.
@@ -29,13 +30,13 @@ The loopback observer must check the real HTTP methods, targets, header
 values and form bytes separately from the decoded outputs. Production,
 certification and Android connections remain untested.
 
-The Debian x86-64 host built both programs with the frontend and dependencies
-specified below. The Grease check passed with 26 HTTP requests over a real
-loopback socket, comprising 14 client-credential exchanges and 12 reads.
+The Debian x86-64 host built three programs with the frontend and dependencies
+specified below. The Grease check passed with 42 HTTP requests over a real
+loopback socket, comprising 22 client-credential exchanges and 20 reads.
 The observer compared request lines, headers, body bytes and ordering. It
 recorded only fixture methods, targets and statuses. Store and product identity
-mismatches, invalid JSON, HTTP 401/403/429 and a zero-lifetime token all
-failed without returning a projection. Six invalid commands were rejected
+mismatches, invalid JSON, HTTP 401/403/404/429 and a zero-lifetime token all
+failed without returning a projection. Ten invalid commands were rejected
 locally. Search cases include a brand filter, a start offset, UTF-8, a literal
 plus sign and an ampersand. No alternate HTTP implementation was used.
 
@@ -55,8 +56,8 @@ This host required `ASAN_OPTIONS=detect_leaks=0`, as in that workflow.
 
 Run [build.grease](build.grease) with five absolute paths in order — the app
 repository, Idriç, Idric-Net, ICU and a fresh output directory. It stages
-only the required source, compiles the private client and an independent
-observer, and writes input and program hashes. Run [check.grease](check.grease)
+only the required source, compiles the client, observer and trip check,
+and writes input and program hashes. Run [check.grease](check.grease)
 with the absolute app repository, build output and fresh evidence directory.
 Rebuild when the checked sources change. Both scripts consume existing
 toolchains. They need no shopper account.
@@ -82,9 +83,11 @@ Search words may contain spaces. The client percent-encodes them.
 | `search` | Location ID, search term, optional positive start, optional brand. Leave start empty to specify only a brand filter. |
 | `brand` | Location ID, brand, optional positive start |
 | `product` | Location ID, returned 13-digit product ID |
+| `plan` | Location ID, product ID, item ID, unit, quantity required, quantity at home |
 
-On success consume the exact stdout bytes as a single `KrogerWire` message,
-without a newline. The process exits after that request. Errors are nonzero
+The plan prints a human-readable report. Other successful operations return
+a single `KrogerWire` message without a newline on stdout.
+The process exits after that request. Errors are nonzero
 with diagnostics on stderr. Location reads request no additional scope.
 Product reads request `product.compact`. Each invocation gets its own
 application token. An expired token or a rate limit ends the request.
@@ -117,3 +120,41 @@ and 100 g surplus. A separate run changed one cent in the detail output while
 retaining the original search response. That run exited 1 at the expected
 unresolved match. These are synthetic host results. No request was sent
 to a real Kroger cart.
+
+## Single-product plan
+
+A private `ShoppingGoal` holds an exact item ID, required amount and owned
+amount. `read_goal` validates both amounts before the network call.
+`plan_report` takes the decoded offers for the requested product and selects
+the explicit item. The host sends only the same product detail target as
+`product`. The quantities and chosen item ID stay local. The app's
+`KrogerVisit` planner decides which packs satisfy the demand. The host
+formats the exact result and displays unavailable facts as unknown.
+
+Enter a positive required quantity and a nonnegative quantity on hand in the
+same unit. Use g, kg, mL, L or each. Decimals and fractions are exact. Counts
+must be whole. The report keeps the original pack label and shows weight in
+grams, volume in millilitres and counts as individual units. It rejects
+variable-weight packs and incompatible dimensions. Pickup eligibility, stock
+and regular price must be confirmed before it quotes a purchase.
+
+This synthetic standard-input record uses tabs.
+
+```text
+plan	01800605	0000000000123	000011	kg	3/5	0.1
+```
+
+The observed output was
+
+```text
+Kroger 01800605 · Sample jasmine rice · 300 g
+Product 0000000000123 · Item 000011
+Aisle 07 · Shelf 3 · Stock HIGH
+Regular $2.40 · Pickup yes
+Required 600 g · At home 100 g
+Needed 500 g · 2 packs · Surplus 100 g · Regular subtotal $4.80
+```
+
+The eight planning checks used the identical HTTP target. They included
+the fully covered pantry, a missing item, unknown store price, variable
+weight, a dimension mismatch, a missing product and a sold-out pack.

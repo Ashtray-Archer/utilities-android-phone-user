@@ -30,7 +30,7 @@ cp "$icu/src/Response.idric" "$source/"
 for module in RecipeStorage RecipeShopping RecipeText RecipeDraft KrogerTypes KrogerJson KrogerWire KrogerVisit {
   cp "$recipes/$module.idric" "$source/"
 }
-cp "$host/KrogerRead.idric" "$host/KrogerFixture.idric" "$host/KrogerTripCheck.idric" "$source/"
+cp "$host/KrogerPlan.idric" "$host/KrogerRead.idric" "$host/KrogerFixture.idric" "$host/KrogerTripCheck.idric" "$source/"
 setglobal ENV.IDRIS2_PREFIX = prefix
 setglobal ENV.IDRIS2_DATA = "$frontend/_/support"
 setglobal ENV.IDRIS2_LIBS = "$runtime:$icu"

@@ -91,7 +91,7 @@ stock item = case item.stock_level of
 
 export
 pack_measure : KrogerOffer → Maybe Measure
-pack_measure item = if not (item.sold_by ≟ "UNIT") then Nothing
+pack_measure item = if not (toLower item.sold_by ≟ "unit") then Nothing
   else case words (toLower item.size_label) of
     [digits, unit] ⇒ case parse_quantity digits of
       Left _ ⇒ Nothing
@@ -100,6 +100,8 @@ pack_measure item = if not (item.sold_by ≟ "UNIT") then Nothing
         "kg" ⇒ Just (measure kilograms amount)
         "ml" ⇒ Just (measure millilitres amount)
         "l" ⇒ Just (measure litres amount)
+        -- One avoirdupois pound is exactly 453.59237 g, divided into
+        -- sixteen ounces. scale_amount takes the denominator minus one.
         "oz" ⇒ Just (measure grams (scale_amount amount 28349523125 999999999))
         "lb" ⇒ Just (measure grams (scale_amount amount 45359237 99999))
         "ct" ⇒ if denominator amount ≟ 1 then Just (measure each amount) else Nothing
@@ -109,7 +111,7 @@ pack_measure item = if not (item.sold_by ≟ "UNIT") then Nothing
 export
 eligible : KrogerOffer → Bool
 eligible item = case (stock item, item.regular_cents) of
-  (in_stock, Just (S _)) ⇒ item.sold_by ≟ "UNIT" && not (item.size_label ≟ "") &&
+  (in_stock, Just (S _)) ⇒ toLower item.sold_by ≟ "unit" && not (trim item.size_label ≟ "") &&
     not (item.description ≟ "") && item.pickup ≟ Just True &&
     elem (length (unpack item.upc)) [12,13,14] &&
     all (\digit ⇒ digit >= '0' && digit <= '9') (unpack item.upc)
@@ -121,7 +123,7 @@ matches_ingredient offer need = case pack_measure offer of
   Nothing ⇒ False
   Just amount ⇒ same_dimension amount.dimension need.required_dimension &&
     not (trim need.required_name ≟ "") &&
-    isInfixOf (unpack (toLower (trim need.required_name))) (unpack (toLower offer.description))
+    isInfixOf (words (toLower need.required_name)) (words (toLower offer.description))
 
 export
 requirements : ShoppingState → Either Text (List NetRequirement)
@@ -141,7 +143,8 @@ export
 still_current : KrogerPick → Visit → Bool
 still_current pick visit = case current_offer pick visit of
   Nothing ⇒ False
-  Just offer ⇒ encode_offer offer ≟ encode_offer pick.quoted && eligible offer
+  Just offer ⇒ offer.location_id ≟ visit.store.location_id &&
+    encode_offer offer ≟ encode_offer pick.quoted && eligible offer
 
 export
 choose : KrogerOffer → Number → Text → Visit → Visit

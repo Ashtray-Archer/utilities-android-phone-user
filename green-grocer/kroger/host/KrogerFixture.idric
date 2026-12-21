@@ -94,4 +94,18 @@ main = do
   request page "{\"error\":\"internal example\"}" 401
   authorize product_form "{\"access_token\":\"synthetic-test-only\",\"token_type\":\"bearer\",\"expires_in\":0}" 200
   authorize product_form "{\"error\":\"internal example\"}" 403
+  -- Every plan must request only the same store and product. The server
+  -- never receives the chosen item, units, required amount or pantry.
+  let goal = \body ⇒ do
+        authorize product_form token 200
+        request product body 200
+  goal detail
+  goal detail
+  goal detail
+  goal "{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"000012345678\",\"description\":\"Sample jasmine rice\",\"items\":[{\"itemId\":\"000001\",\"size\":\"800 g\",\"soldBy\":\"UNIT\"},{\"itemId\":\"000011\",\"size\":\"300 g\",\"soldBy\":\"UNIT\"}]}}"
+  goal "{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"000012345678\",\"description\":\"Sample jasmine rice\",\"items\":[{\"itemId\":\"000001\",\"size\":\"800 g\",\"soldBy\":\"UNIT\"},{\"itemId\":\"000011\",\"size\":\"300 g\",\"soldBy\":\"WEIGHT\"}]}}"
+  goal detail
+  authorize product_form token 200
+  request product "{\"error\":\"internal example\"}" 404
+  goal "{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"000012345678\",\"description\":\"Sample jasmine rice\",\"items\":[{\"itemId\":\"000001\",\"size\":\"800 g\",\"soldBy\":\"UNIT\"},{\"itemId\":\"000011\",\"size\":\"300 g\",\"soldBy\":\"UNIT\",\"price\":{\"regular\":2.4},\"inventory\":{\"stockLevel\":\"TEMPORARILY_OUT_OF_STOCK\"},\"fulfillment\":{\"curbside\":true}}]}}"
   close listener

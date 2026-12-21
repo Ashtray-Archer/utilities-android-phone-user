@@ -1,6 +1,10 @@
 # Green Grocer
 
-The native Android app opens at Stores. Choose Carpenter Bros. Hardware or the
+The native Android app opens at Stores. The [Kroger sample shelf](kroger/README.md)
+opens at Plymouth Nixon. It uses simulated products and prices. Evergreen
+opens the restaurant's own Plymouth Road menu in a browser.
+
+Choose Carpenter Bros. Hardware or the
 sample Indian grocery, browse a department, and add packs to one local shopping
 list grouped by merchant. The front display uses the device month, stocked
 items, optional sample purchase history and any remaining selected recipe
@@ -15,7 +19,7 @@ values until the shopper accepts the new details. Missing products stay on the
 list until the shopper removes them.
 
 Idriç owns all recipe and shopping decisions. C renders model-supplied text,
-handles touch geometry, and transports bytes; the recipe candidate does not
+handles touch geometry, and transports bytes. The recipe candidate does not
 link the old C cart model. See [recipe-android.md](recipe-android.md) for the
 native boundary, build helpers, test scopes and current review. The stable
 package and existing public test signer are retained; recipe candidates use

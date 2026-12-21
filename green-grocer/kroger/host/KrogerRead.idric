@@ -4,6 +4,7 @@ import Data.List
 import Data.List1
 import Data.Text
 import KrogerJson
+import KrogerPlan
 import KrogerTypes
 import KrogerWire
 import Network.HTTP
@@ -183,12 +184,25 @@ read_catalog environment fields = do
         Left _ ⇒ Left "Invalid Kroger response"
         Right projection ⇒ Right projection)
 
+-- Keep the shopper's quantities and chosen item entirely outside HTTP.
+covering
+run : List Text → List Text → IO (Either Text Text)
+run environment ["plan", store, product, item, unit, needed, owned] = do
+  Right goal ← pure (read_goal item unit needed owned) | Left reason ⇒ pure (Left reason)
+  result ← read_catalog environment ["product", store, product]
+  pure (do
+    wire ← result
+    offers ← read_offers store wire
+    plan_report goal offers)
+run _ ("plan" :: _) = pure (Left "Expected plan, store, product, item, unit, required, owned")
+run environment fields = read_catalog environment fields
+
 covering
 main : IO ()
 main = do
   environment ← getArgs
   command ← getLine
-  result ← read_catalog (drop 1 environment) (forget (split (≟ '\t') command))
+  result ← KrogerRead.run (drop 1 environment) (forget (split (≟ '\t') command))
   case result of
     Right text ⇒ putStr text
     Left reason ⇒ do

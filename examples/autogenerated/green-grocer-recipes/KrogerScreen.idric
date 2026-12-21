@@ -67,7 +67,7 @@ offer_text item =
       placement = if item.aisle ≟ "" then "Aisle unknown" else "Aisle " ++ item.aisle ++
         (if item.shelf ≟ "" then "" else " · Shelf " ++ item.shelf)
   in item.description ++ " · " ++ item.size_label ++ "\n" ++ price ++ promo ++
-    (if item.sold_by ≟ "WEIGHT" then " · By weight" else "") ++ "\n" ++
+    (if toLower item.sold_by ≟ "weight" then " · By weight" else "") ++ "\n" ++
     placement ++ " · " ++ stock_text item ++ "\nIn store " ++ flag item.in_store ++
     " · Pickup " ++ flag item.pickup ++ " · Delivery " ++ flag item.delivery
 
@@ -128,12 +128,16 @@ amount value kind =
    else show value.numerator ++ "/" ++ show (denominator value)) ++
   (case kind of mass ⇒ " g"; volume ⇒ " mL"; count ⇒ " each")
 
+pack_count : Number → Text
+pack_count 1 = "1 pack"
+pack_count quantity = show quantity ++ " packs"
+
 recipe_row : planned_line → RecipeRow
 recipe_row (pantry_covered net) = Row (net.demand.required_name ++ " · Covered at home") []
 recipe_row (unresolved net _) = Row (net.demand.required_name ++ " · Still needs a match") []
 recipe_row (ready net line) = Row (net.demand.required_name ++ " · Need " ++
-  amount net.remaining_amount net.demand.required_dimension ++ "\n" ++ show line.packages ++
-  " packs of " ++ line.purchase_product.product_name ++ " · Surplus " ++
+  amount net.remaining_amount net.demand.required_dimension ++ "\n" ++ pack_count line.packages ++
+  " of " ++ line.purchase_product.product_name ++ " · Surplus " ++
   amount line.surplus_amount net.demand.required_dimension) []
 
 review_row : Visit → List planned_line → KrogerPick → RecipeRow
@@ -143,7 +147,7 @@ review_row visit lines pick =
       line = maybe "Unknown" (\price ⇒ price_text (price × count)) item.regular_cents
       key = offer_key item
       current = still_current pick visit
-  in Row (item.description ++ " · " ++ item.size_label ++ "\n" ++ show count ++ " packs · " ++ line ++
+  in Row (item.description ++ " · " ++ item.size_label ++ "\n" ++ pack_count count ++ " · " ++ line ++
       "\nUPC " ++ item.upc ++ (if current then "" else "\nChanged or missing. Remove and choose again."))
      ((if current then pack_actions visit item else []) ++ [button "Remove" ["kroger:drop", key]])
 

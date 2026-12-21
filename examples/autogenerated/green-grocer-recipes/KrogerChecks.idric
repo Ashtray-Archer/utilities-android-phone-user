@@ -3,6 +3,8 @@ module KrogerChecks
 import KrogerVisit
 import KrogerJson
 import KrogerFixtures
+import KrogerInput
+import RecipeText
 import RecipeScreen
 import RecipeShopping
 import RecipeSession
@@ -105,6 +107,8 @@ kroger_checks =
       batch = tap ["kroger:more",milk_key] linked
       closed = tap ["kroger:exit"] preview
       missing = tap ["kroger:review"] (tap ["kroger:unmatch",rice_key] linked)
+      places = enter_zip "48105" linked
+      moved = tap ["kroger:store","00009999"] places
   in [("home offers Kroger and the Plymouth Road Evergreen menu",
           offers ["kroger:open"] home && visible_action "platform:evergreen-menu" home),
       ("Kroger uses the expected store, local shelf and stock",
@@ -133,6 +137,26 @@ kroger_checks =
           has "Still needs a match" missing && not (offers ["kroger:preview"] missing)),
       ("a changed price, pack, UPC, stock or pickup status invalidates preview", refresh_checks reviewed),
       ("switch and switch back discard pending and repeated replies", switch_check reviewed),
+      ("ZIP search requires five digits and handles an empty area",
+          (enter_zip "48a05" linked).notice ≟ "Enter a five-digit ZIP" &&
+          has "No sample store" (enter_zip "01801" linked)),
+      ("chooser shows both addresses and a change clears the pickup selection",
+          has "2641 Plymouth Rd" places && has "2 Sample St" places && has "$2.79" moved &&
+          has "Aisle 11" moved && not (has "$2.40" moved) &&
+          has "No packs selected" (tap ["kroger:review"] moved) && not (visible_action "platform:kroger-store" moved)),
+      ("one extra pack does not resolve a recipe automatically",
+          let manual = tap ["kroger:review"] (tap ["kroger:more",rice_key] opened)
+          in has "1 pack · $2.40" manual && has "Total incomplete" manual && not (offers ["kroger:preview"] manual)),
+      ("a package needs a compatible unit and a whole-word ingredient match",
+          case visit_in opened of
+            Right visit ⇒ case visit.offers of
+              first :: _ ⇒ let required = Requires (IngredientNamed "A") "Rice" mass (whole 500) []
+                in eligible ({ sold_by := "unit" } first) &&
+                   not (matches_ingredient ({ description := "Licorice" } first) required) &&
+                   not (matches_ingredient ({ size_label := "12 fl oz" } first) required) &&
+                   not (matches_ingredient ({ size_label := "12 mL" } first) required)
+              _ ⇒ False
+            _ ⇒ False),
       ("held session retains the preview across the native text boundary",
           case decode_session (encode_session reviewed) of
             Right state ⇒ (visit_in state >>= preview_request state) ≟ Right single
@@ -145,6 +169,14 @@ kroger_checks =
           case visit_in (tap ["kroger:more",milk_key] reviewed) of
             Right visit ⇒ length visit.picks ≟ 1
             _ ⇒ False)]
+  where
+    enter_zip : Text → ShoppingState → ShoppingState
+    enter_zip code state =
+      let typing = tap ["kroger:type","zip"] state
+      in case typing.screen of
+        kroger_input visit "zip" _ ⇒ tap ["kroger:find"]
+          ({ screen := kroger_input visit "zip" (encode_query (text_at_end code)) } typing)
+        _ ⇒ typing
 
 %export "dex:kroger_checks"
 main : IO ()
