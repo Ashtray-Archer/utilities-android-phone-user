@@ -1,0 +1,108 @@
+module KrogerPlan
+
+import Data.List
+import Data.Text
+import KrogerVisit
+import RecipeDraft
+import RecipeShopping
+
+%unbound_implicits off
+
+export
+record ShoppingGoal where
+  constructor Goal
+  item_id : Text
+  required : Measure
+  owned : Measure
+
+export
+read_goal : Text → Text → Text → Text → Either Text ShoppingGoal
+read_goal item unit needed pantry = do
+  if trim item ≟ "" then Left "Choose an item ID" else Right ()
+  basis ← case toLower unit of
+    "g" ⇒ Right grams
+    "kg" ⇒ Right kilograms
+    "ml" ⇒ Right millilitres
+    "l" ⇒ Right litres
+    "ct" ⇒ Right each
+    "each" ⇒ Right each
+    _ ⇒ Left "Choose g, kg, mL, L or each"
+  Right demand ← pure (parse_quantity needed) | _ ⇒ Left "Invalid quantity required"
+  Right owned ← pure (parse_quantity pantry) | _ ⇒ Left "Invalid quantity at home"
+  if demand.numerator ≟ 0 then Left "Required quantity must be positive" else Right ()
+  let desired = measure basis demand
+      available = measure basis owned
+  if same_dimension desired.dimension count && not (integral demand && integral owned)
+    then Left "Use whole counts for each"
+    else Right (Goal item desired available)
+  where
+    integral : RationalAmount → Bool
+    integral amount = mod (cast amount.numerator) (the Integer (cast (denominator amount))) ≟ 0
+
+price : Number → Text
+price cents =
+  let dollars : Integer = div (cast cents) 100
+      coins : Integer = mod (cast cents) 100
+  in "$" ++ show dollars ++ (if coins < 10 then ".0" else ".") ++ show coins
+
+quantity : dimension_kind → RationalAmount → Text
+quantity dimension amount =
+  let top : Integer = cast amount.numerator
+      bottom : Integer = cast (denominator amount)
+      units = case dimension of mass ⇒ " g"; volume ⇒ " mL"; count ⇒ " each"
+  in (if mod top bottom ≟ 0 then show (div top bottom) else amount_spelling amount) ++ units
+
+fact : Text → Text
+fact "" = "unknown"
+fact text = text
+
+pickup_fact : Maybe Bool → Text
+pickup_fact Nothing = "unknown"
+pickup_fact (Just True) = "yes"
+pickup_fact (Just False) = "no"
+
+displayable : Text → Bool
+displayable text = all (\c ⇒ ord c >= 32 && (ord c < 127 || ord c >= 160) &&
+  not (ord c ≟ 8232 || ord c ≟ 8233)) (unpack text)
+
+-- One shopper-selected product. Its description identifies the requirement.
+-- No text search, inferred substitution or retailer cart is involved.
+plan_line : ShoppingGoal → KrogerOffer → Either Text planned_line
+plan_line goal item = do
+  Just amount ← pure (pack_measure item) | _ ⇒ Left "No fixed pack size for this item"
+  if same_dimension amount.dimension goal.required.dimension then Right ()
+    else Left "Pack and requirement use different dimensions"
+  let identity = IngredientNamed item.item_id
+      recipe = SavedRecipe "plan" "Selected item" (Serves 0)
+        [Needs identity item.description goal.required "" []] []
+      state = foldl (flip transition) begin_shopping [save_recipe recipe,
+        select_recipe (Cook "plan" (Serves 0)), set_pantry [HaveAtHome identity goal.owned]]
+      store = KrogerStore item.location_id "" "" "" "" ""
+      visit = choose item 0 item.item_id ({ offers := [item], page := "review" } (new_visit store))
+  [line] ← planned state visit | _ ⇒ Left "Unresolved plan"
+  Right line
+
+export
+plan_report : ShoppingGoal → List KrogerOffer → Either Text Text
+plan_report goal offers = do
+  [item] ← pure (filter (\offer ⇒ offer.item_id ≟ goal.item_id) offers)
+    | _ ⇒ Left "Selected item missing from this product"
+  if all displayable [item.description, item.size_label, item.stock_level, item.aisle,
+                      item.shelf, item.item_id, item.sold_by] then Right () else Left "Invalid product text"
+  line ← plan_line goal item
+  let amount = quantity goal.required.dimension
+      header : List Text = ["Kroger " ++ item.location_id ++ " · " ++ item.description ++ " · " ++ item.size_label,
+        "Product " ++ item.product_id ++ " · Item " ++ item.item_id,
+        "Aisle " ++ fact item.aisle ++ " · Shelf " ++ fact item.shelf ++ " · Stock " ++ fact item.stock_level,
+        "Regular " ++ maybe "unknown" price item.regular_cents ++
+          maybe "" (\cents ⇒ " · Promo " ++ price cents) item.promo_cents ++
+          " · Pickup " ++ pickup_fact item.pickup,
+        "Required " ++ amount goal.required.base_amount ++ " · At home " ++ amount goal.owned.base_amount]
+      result : Text = case line of
+        pantry_covered _ ⇒ "Covered at home · 0 packs · Regular subtotal $0.00"
+        unresolved need _ ⇒ "Needed " ++ amount need.remaining_amount ++
+          " · Pickup pack count unresolved · Regular subtotal unknown"
+        ready need buy ⇒ "Needed " ++ amount need.remaining_amount ++ " · " ++ show buy.packages ++
+          (if buy.packages ≟ 1 then " pack" else " packs") ++ " · Surplus " ++ amount buy.surplus_amount ++
+          " · Regular subtotal " ++ price buy.line_cents
+  Right (unlines (header ++ [result]))

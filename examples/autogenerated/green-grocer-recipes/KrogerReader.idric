@@ -1,0 +1,70 @@
+module KrogerReader
+
+import KrogerVisit
+import KrogerExchange
+import KrogerInput
+import RecipeShopping
+import RecipeStorage
+import RecipeText
+import Data.List
+import Data.Text
+
+%unbound_implicits off
+
+export
+in_reader : Visit → Bool
+in_reader visit = not (visit.reader_source ≟ "")
+
+-- The initial marker cannot pass valid_store_id. Only a store chosen
+-- from the returned list can reach search or review.
+export
+open_reader : Number → ShoppingState → ShoppingState
+open_reader seed state =
+  let visit = new_visit (KrogerStore "-" "Choose a store" "" "" "" "")
+      start = { revision := seed, reader_source := "pending" } visit
+  in transition (go_to (kroger_visit (encode_visit start))) ({ notice := "" } state)
+
+export
+reader_label : Visit → Text
+reader_label visit = case visit.reader_source of
+  "production" ⇒ "Reader · production"
+  "certification" ⇒ "Reader · certification"
+  "demo" ⇒ "Reader · demo"
+  "fixture" ⇒ "Reader · test"
+  _ ⇒ "Kroger · Reader"
+
+-- Advance the request number even when the user leaves without pasting
+-- anything. The keyboard starts with the command selected, so Paste can
+-- replace it. Only the pending screen retains the expected command.
+export
+ask_reader : List Text → Visit → ShoppingState → ShoppingState
+ask_reader fields visit state =
+  let next = { revision := S visit.revision, status := browsing } visit
+      command = joinBy " " ("GG1" :: show next.revision :: fields)
+      selected = EditingText command (SelectedText 0 (utf16_units command) Nothing)
+  in case reader_fields command of
+    Left _ ⇒ { notice := "Check the store, search or pack selection" } state
+    Right _ ⇒ { screen := kroger_input (encode_visit next) command (encode_query selected), notice := "" } state
+
+export
+apply_reply : Text → Text → Visit → Either Text Visit
+apply_reply command pasted visit = do
+  if in_reader visit then Right () else Left "Open the reader first"
+  (source, projection) ← open_reply command pasted
+  if visit.reader_source ≟ "pending" || visit.reader_source ≟ source
+    then Right () else Left "Different reader. Exit to change sources."
+  fields ← reader_fields command
+  case fields of
+    ["stores", zip] ⇒ do
+      stores ← read_locations projection
+      Right ({ reader_source := source, reader_stores := stores, page := "stores" } visit)
+    ["search", store, term] ⇒ do
+      if store ≟ visit.store.location_id then Right () else Left "Different store"
+      let waiting = request_products term visit
+      receive_products waiting.revision projection waiting
+    "refresh" :: store :: products ⇒ do
+      if store ≟ visit.store.location_id && products ≟ chosen_products visit
+        then Right () else Left "Different selection"
+      let waiting = request_details visit
+      receive_details waiting.revision projection waiting
+    _ ⇒ Left "Unsupported reader request"

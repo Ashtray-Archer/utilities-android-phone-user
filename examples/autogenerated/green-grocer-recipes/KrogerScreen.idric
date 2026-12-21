@@ -1,0 +1,345 @@
+module KrogerScreen
+
+import KrogerVisit
+import public KrogerReader
+import KrogerJson
+import KrogerFixtures
+import KrogerInput
+import RecipeShopping
+import RecipeStorage
+import RecipeText
+import RecipePresentation
+import StorefrontModel
+import Data.List
+import Data.Maybe
+import Data.Text
+
+%unbound_implicits off
+
+-- The offline candidate uses the same response decoder and wire boundary as
+-- the private client. No product rows are added to StorefrontFixtures.
+sample_locations : Either Text (List KrogerLocation)
+sample_locations = do
+  stores ← decode_locations sample_stores
+  read_locations (encode_locations stores)
+
+load_sample : Text → Visit → Either Text Visit
+load_sample term visit = do
+  let location = visit.store.location_id
+  bodies ← case location of
+    "01800605" ⇒ Right [sample_rice, sample_staples]
+    "00009999" ⇒ Right [sample_alternate]
+    _ ⇒ Left "No sample for this store"
+  products ← traverse (decode_offers location) (the (List Text) bodies)
+  let requested = request_products term visit
+      shown = filter (\item ⇒ isInfixOf (unpack (toLower term))
+        (unpack (toLower item.description))) (concat products)
+  receive_products requested.revision (encode_offers shown) requested
+
+-- Simulate a fresh store-scoped detail read per product, independent of
+-- the visible search page. Never manufacture detail rows from the picks.
+sample_detail : Text → Text → Either Text (List KrogerOffer)
+sample_detail store product = do
+  body ← case (store, product) of
+    ("01800605", "0000000000123") ⇒ Right sample_rice_detail
+    ("01800605", "0000000000124") ⇒ Right sample_rice
+    ("01800605", "0000000000210") ⇒ Right sample_milk_detail
+    ("00009999", "0000000000123") ⇒ Right sample_alternate
+    _ ⇒ Left "No sample detail for this product"
+  offers ← decode_offers store body
+  Right (filter (\item ⇒ item.product_id ≟ product) offers)
+
+export
+open_kroger : ShoppingState → ShoppingState
+open_kroger state = case sample_locations of
+  Right (first :: _) ⇒ case load_sample "" (new_visit first) of
+    Right visit ⇒ transition (go_to (kroger_visit (encode_visit visit))) ({ notice := "" } state)
+    Left problem ⇒ { notice := problem } state
+  _ ⇒ { notice := "Kroger sample unavailable" } state
+
+button : Text → List Text → RecipeControl
+button label fields = Control label (encode_fields fields)
+
+store_text : KrogerLocation → Text
+store_text store = store.store_name ++ "\n" ++ store.address_line ++ ", " ++ store.city ++
+  ", " ++ store.region ++ " " ++ store.zip_code
+
+flag : Maybe Bool → Text
+flag Nothing = "?"
+flag (Just True) = "yes"
+flag (Just False) = "no"
+
+stock_text : KrogerOffer → Text
+stock_text item = case item.stock_level of
+  "HIGH" ⇒ "High stock"
+  "LOW" ⇒ "Low stock"
+  "TEMPORARILY_OUT_OF_STOCK" ⇒ "Temporarily out of stock"
+  _ ⇒ "Stock unknown"
+
+offer_text : KrogerOffer → Text
+offer_text item =
+  let price = maybe "Price unknown" price_text item.regular_cents
+      promo = maybe "" (\amount ⇒ " · Promo " ++ price_text amount) item.promo_cents
+      placement = if item.aisle ≟ "" then "Aisle unknown" else "Aisle " ++ item.aisle ++
+        (if item.shelf ≟ "" then "" else " · Shelf " ++ item.shelf)
+  in item.description ++ " · " ++ item.size_label ++ "\n" ++ price ++ promo ++
+    (if toLower item.sold_by ≟ "weight" then " · By weight" else "") ++ "\n" ++
+    placement ++ " · " ++ stock_text item ++ "\nIn store " ++ flag item.in_store ++
+    " · Pickup " ++ flag item.pickup ++ " · Delivery " ++ flag item.delivery
+
+shop_controls : RecipeRow
+shop_controls = Row "" [button "Products" ["kroger:browse"], button "Exit" ["kroger:exit"]]
+
+pack_actions : Visit → KrogerOffer → List RecipeControl
+pack_actions visit offer =
+  let key = offer_key offer
+      amount = maybe 0 extras (pick_for key visit)
+  in [button "+ Pack" ["kroger:more", key]] ++
+    (if amount > 0 then [button "− Pack" ["kroger:less", key]] else [])
+
+offer_rows : Visit → List NetRequirement → KrogerOffer → List RecipeRow
+offer_rows visit needed offer =
+  let key = offer_key offer
+      extra = maybe 0 extras (pick_for key visit)
+      status = if extra > 0 then "\nExtra packs " ++ show extra else ""
+      matched = maybe "" ingredient (pick_for key visit)
+      option : NetRequirement → Maybe RecipeRow
+      option = \net ⇒ if net.remaining_amount.numerator > 0 && matches_ingredient offer net.demand
+        then Just (Row ("For " ++ net.demand.required_name)
+          [if matched ≟ net.demand.required_ingredient.ingredient_text
+           then button "Unmatch" ["kroger:unmatch", key]
+           else button "Use this pack" ["kroger:match", key, net.demand.required_ingredient.ingredient_text]])
+        else Nothing
+  in if eligible offer
+    then Row (offer_text offer ++ status) (pack_actions visit offer) :: mapMaybe option needed
+    else [Row (offer_text offer ++ "\nUnavailable for this pickup plan") []]
+
+browse : ShoppingState → Visit → List RecipeRow
+browse state visit =
+  let needed = either (const []) id (requirements state)
+      shown = visit.offers
+      label = if visit.query ≟ "" then "" else "Results for “" ++ visit.query ++ "”"
+  in if in_reader visit && not (valid_store_id visit.store.location_id)
+     then [Row "Find a Kroger store by ZIP." [button "Enter ZIP" ["kroger:type","zip"], button "Exit" ["kroger:exit"]],
+           Row "Run kroger-read phone on your private host. Copy each request there, then paste its reply here." [],
+           Row "The clipboard can expose your search. Never paste passwords or keys. For sample replies, use phone demo and ZIP 48105." []]
+     else [Row (store_text visit.store) [button "Search" ["kroger:type","term"],
+          button "ZIP" ["kroger:type","zip"], button "Review" ["kroger:review"]],
+      Row label ([button "Exit" ["kroger:exit"]] ++
+        (if in_reader visit || visit.query ≟ "" then [] else [button "Show all" ["kroger:all"]]) ++
+        (if not (in_reader visit) && visit.store.location_id ≟ "01800605"
+         then [Control "Store site" "platform:kroger-store"] else []))] ++
+      (if null shown then [Row (if not (in_reader visit) then "No sample products found."
+        else if visit.query ≟ "" then "Use Search to look up a product."
+        else "No products returned.") []] else concatMap (offer_rows visit needed) shown)
+
+store_options : Visit → Either Text (List KrogerLocation)
+store_options visit = if in_reader visit then Right visit.reader_stores else sample_locations
+
+store_rows : Visit → List RecipeRow
+store_rows visit = case store_options visit of
+  Left problem ⇒ [Row problem [], shop_controls]
+  Right stores ⇒
+    let found = if in_reader visit then stores else filter (\store ⇒ store.zip_code ≟ visit.query) stores
+    in [Row "Changing stores clears the current Kroger picks."
+         [button "New ZIP" ["kroger:type","zip"], button "Cancel" ["kroger:browse"]]] ++
+       (if null found then [Row (if in_reader visit then "No locations returned." else "No sample store here. Try 48105.") []]
+        else map (\store ⇒ Row (store_text store) [button "Choose" ["kroger:store",store.location_id]]) found)
+
+amount : RationalAmount → dimension_kind → Text
+amount value kind =
+  (if denominator value ≟ 1 then show value.numerator
+   else show value.numerator ++ "/" ++ show (denominator value)) ++
+  (case kind of mass ⇒ " g"; volume ⇒ " mL"; count ⇒ " each")
+
+pack_count : Number → Text
+pack_count 1 = "1 pack"
+pack_count quantity = show quantity ++ " packs"
+
+recipe_row : planned_line → RecipeRow
+recipe_row (pantry_covered net) = Row (net.demand.required_name ++ " · Covered at home") []
+recipe_row (unresolved net _) = Row (net.demand.required_name ++ " · Still needs a match") []
+recipe_row (ready net line) = Row (net.demand.required_name ++ " · Need " ++
+  amount net.remaining_amount net.demand.required_dimension ++ "\n" ++ pack_count line.packages ++
+  " of " ++ line.purchase_product.product_name ++ " · Surplus " ++
+  amount line.surplus_amount net.demand.required_dimension) []
+
+review_row : Visit → List planned_line → KrogerPick → RecipeRow
+review_row visit lines pick =
+  let item = pick.quoted
+      count = quantity_for lines pick
+      line = maybe "Unknown" (\price ⇒ price_text (price × count)) item.regular_cents
+      key = offer_key item
+      current = still_current pick visit
+  in Row (item.description ++ " · " ++ item.size_label ++ "\n" ++ pack_count count ++ " · " ++ line ++
+      "\nUPC " ++ item.item_id ++ (if current then "" else "\nChanged or missing. Remove and choose again."))
+     ((if current then pack_actions visit item else []) ++ [button "Remove" ["kroger:drop", key]])
+
+review_rows : ShoppingState → Visit → List RecipeRow
+review_rows state visit = case planned state visit of
+  Left problem ⇒ [Row problem [], shop_controls]
+  Right lines ⇒
+    let subtotal = if null visit.picks then "No packs selected"
+          else maybe "Total incomplete" (\value ⇒ "Regular subtotal " ++ price_text value) (regular_total lines visit)
+        preview : List RecipeRow
+        preview = case preview_request state visit of
+          Left _ ⇒ []
+          Right _ ⇒ [Row "Check the destination store in Kroger."
+            [button "Preview pickup" ["kroger:preview"]]]
+        verify = if in_reader visit && not (null visit.picks) && null preview
+          then [Row "Check the chosen products again before preview." [button "Recheck" ["kroger:review"]]]
+          else []
+    in [Row (store_text visit.store ++ "\n" ++ subtotal) [], shop_controls] ++ verify ++
+      map recipe_row lines ++ map (review_row visit lines) visit.picks ++ preview
+
+export
+kroger_view : ShoppingState → Text → RecipeView
+kroger_view state encoded = case read_visit encoded of
+  Left problem ⇒ View "Kroger" problem [Row "" [button "Exit" ["kroger:exit"]]]
+  Right visit ⇒
+    let title : Text → Text
+        title = \normal ⇒ if in_reader visit then reader_label visit else normal
+        notice = if not (state.notice ≟ "") then state.notice
+          else if in_reader visit then "Pasted data. Source unverified. Nothing added to a cart."
+          else "Sample prices and stock. Nothing is sent to Kroger."
+    in case visit.page of
+      "stores" ⇒ View (title "Kroger · ZIP search") notice (store_rows visit)
+      "review" ⇒ View (if in_reader visit then "Review · " ++ visit.reader_source else "Kroger · Pickup review") notice (review_rows state visit)
+      "preview" ⇒ View (if in_reader visit then "Preview · " ++ visit.reader_source else "Kroger · Preview") "No items sent." (case preview_request state visit of
+        Left problem ⇒ [Row problem [], shop_controls]
+        Right _ ⇒ [Row ("Pickup · " ++ visit.store.store_name ++ "\nThe request contains UPCs and pack counts. Confirm the store in Kroger.")
+          [button "Review" ["kroger:review"], button "Exit" ["kroger:exit"]]] ++
+          (case planned state visit of
+            Left _ ⇒ []
+            Right lines ⇒ map (\pick ⇒ Row (pick.quoted.description ++ " · " ++
+              show (quantity_for lines pick) ++ " × " ++ pick.quoted.size_label ++ "\nUPC " ++ pick.quoted.item_id) []) visit.picks))
+      _ ⇒ View (title "Kroger · Sample shelf") notice (browse state visit)
+
+reply_view : Text → Text → Text → RecipeView
+reply_view expected query notice =
+  let pending = case read_input expected query of
+        Right field ⇒ field.contents ≟ expected
+        Left _ ⇒ False
+  in View "Kroger · Reader reply" (if notice ≟ "" then "Only paste a catalog reply." else notice)
+      ([Row (if pending then "Send this one line to your reader." else "Check the reply for this request.") [],
+        Row expected (if pending then [Control "Copy request" "platform:copy-reader-request", Control "Paste reply" "platform:paste-recipe-field"]
+         else [button "Use reply" ["kroger:find"], button "Reset" ["kroger:reset"]]),
+        Row "" [button "Cancel" ["kroger:cancel"]]] ++
+        (if pending then [Row "Paste the full response here. No passwords or keys." []]
+         else [Row "Paste again to replace the reply." [Control "Paste reply" "platform:paste-recipe-field"]]))
+
+export
+query_view : Text → Text → Text → RecipeView
+query_view mode query notice = if reply_mode mode then reply_view mode query notice else
+  let editing = either (const (text_at_end "")) id (read_query query)
+      zip = mode ≟ "zip"
+  in View (if zip then "Kroger · Store ZIP" else "Kroger · Product search")
+       (if notice ≟ "" then (if zip then "Try 48105" else "Try rice, milk, eggs or apples") else notice)
+       [Row (text_window editing) [button "Search" ["kroger:find"], button "Clear" ["editor:clear"],
+        button "Cancel" ["kroger:cancel"]], Row "" [Control "Keyboard" "platform:recipe-keyboard",
+        Control "Paste" "platform:paste-recipe-field"]]
+
+display : Visit → ShoppingState → ShoppingState
+display visit state = { screen := kroger_visit (encode_visit visit), notice := "" } state
+
+search_sample : Text → Visit → ShoppingState → ShoppingState
+search_sample term visit state = case load_sample term visit of
+  Right results ⇒ display results state
+  Left reason ⇒ { notice := reason } state
+
+review_sample : Visit → ShoppingState → ShoppingState
+review_sample visit state =
+  let waiting = request_details visit
+      response = do
+        products ← traverse (sample_detail visit.store.location_id) (chosen_products visit)
+        receive_details waiting.revision (encode_offers (concat products)) waiting
+  in if null visit.picks then display ({ page := "review", status := browsing } visit) state
+     else case response of
+       Right checked ⇒ display checked state
+       Left reason ⇒ { notice := reason } (display waiting state)
+
+return_to_shelf : Visit → ShoppingState → ShoppingState
+return_to_shelf visit state = if in_reader visit
+  then display ({ page := "browse", reader_stores := [], status := browsing } visit) state
+  else search_sample "" visit state
+
+recheck : Visit → ShoppingState → ShoppingState
+recheck visit state =
+  if not (in_reader visit) then review_sample visit state
+  else let next = { page := "review", status := browsing } visit
+       in if null next.picks then display next state
+          else ask_reader ("refresh" :: visit.store.location_id :: chosen_products next) next state
+
+export
+kroger_back : Text → ShoppingState → ShoppingState
+kroger_back encoded state = case read_visit encoded of
+  Right visit ⇒ case visit.page of
+    "preview" ⇒ display ({ page := "review" } visit) state
+    "review" ⇒ display ({ page := "browse", status := browsing } visit) state
+    "stores" ⇒ return_to_shelf visit state
+    _ ⇒ transition go_back state
+  Left _ ⇒ transition go_back state
+
+edit_pack : List Text → Visit → ShoppingState → ShoppingState
+edit_pack (action :: key :: rest) visit state =
+  let picked = pick_for key visit
+      count = maybe 0 extras picked
+      link = maybe "" ingredient picked
+      redraw = if visit.page ≟ "review" && not (in_reader visit) then review_sample else display
+      items = if visit.page ≟ "review" then visit.offers ++ visit.off_page else visit.offers
+  in if action ≟ "kroger:drop" then case picked of
+      Just pick ⇒ redraw (choose pick.quoted 0 "" visit) state
+      Nothing ⇒ state
+    else case find (\item ⇒ offer_key item ≟ key) items of
+      Nothing ⇒ state
+      Just item ⇒ if not (eligible item) then state else case (action, rest) of
+        ("kroger:more", []) ⇒ redraw (choose item (S count) link visit) state
+        ("kroger:less", []) ⇒ redraw (choose item (minus count 1) link visit) state
+        ("kroger:unmatch", []) ⇒ display (choose item count "" visit) state
+        ("kroger:match", [identity]) ⇒ display (choose item count identity visit) state
+        _ ⇒ state
+edit_pack _ _ state = state
+
+submit : Text → Text → Text → ShoppingState → ShoppingState
+submit encoded mode query state = case (read_visit encoded, read_input mode query) of
+  (Right visit, Right editing) ⇒
+    let term = trim editing.contents
+    in if reply_mode mode then case apply_reply mode editing.contents visit of
+         Right next ⇒ display next state
+         Left reason ⇒ { notice := reason } state
+       else if mode ≟ "zip" then
+         if length (unpack term) ≟ 5 && all (\c ⇒ c >= '0' && c <= '9') (unpack term)
+           then if in_reader visit then ask_reader ["stores", term] visit state
+                else display ({ page := "stores", query := term } visit) state
+           else { notice := "Enter a five-digit ZIP" } state
+       else if valid_search_term term then
+         if in_reader visit then ask_reader ["search",visit.store.location_id,term] visit state else search_sample term visit state
+       else { notice := "Use at least 3 characters and at most 8 words" } state
+  _ ⇒ { notice := "Search field unavailable" } state
+
+-- Called only after the existing visible-control check.
+export
+kroger_action : List Text → ShoppingState → ShoppingState
+kroger_action action state = case state.screen of
+  kroger_input encoded mode query ⇒ case action of
+    ["kroger:find"] ⇒ submit encoded mode query state
+    ["kroger:reset"] ⇒ { screen := kroger_input encoded mode
+      (encode_query (EditingText mode (SelectedText 0 (utf16_units mode) Nothing))), notice := "" } state
+    ["kroger:cancel"] ⇒ { screen := kroger_visit encoded, notice := "" } state
+    _ ⇒ state
+  kroger_visit encoded ⇒ if action ≟ ["kroger:exit"] then transition go_back ({ notice := "" } state)
+    else case read_visit encoded of
+      Left _ ⇒ state
+      Right visit ⇒ case action of
+        ["kroger:type", mode] ⇒ { screen := kroger_input encoded mode (encode_query (text_at_end "")), notice := "" } state
+        ["kroger:all"] ⇒ search_sample "" visit state
+        ["kroger:browse"] ⇒ return_to_shelf visit state
+        ["kroger:review"] ⇒ recheck visit state
+        ["kroger:preview"] ⇒ display ({ page := "preview" } visit) state
+        ["kroger:store", key] ⇒ case store_options visit of
+          Right stores ⇒ case find (\shop ⇒ shop.location_id ≟ key) stores of
+            Just store ⇒ return_to_shelf (if key ≟ visit.store.location_id then { store := store } visit else switch_store store visit) state
+            Nothing ⇒ state
+          Left _ ⇒ state
+        _ ⇒ edit_pack action visit state
+  _ ⇒ state

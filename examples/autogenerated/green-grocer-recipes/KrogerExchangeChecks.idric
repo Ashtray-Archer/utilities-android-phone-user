@@ -1,0 +1,134 @@
+module KrogerExchangeChecks
+
+import KrogerExchange
+import KrogerTypes
+import KrogerWire
+import RecipeStorage
+import Data.List
+import Data.Text
+import System
+
+%unbound_implicits off
+
+refused : {a : Type} → Either Text a → Bool
+refused (Left _) = True
+refused _ = False
+
+location : KrogerLocation
+location = KrogerStore "01800605" "Sample" "100 Test Street" "Ann Arbor" "MI" "48105"
+
+rice : KrogerOffer
+rice = Offered "01800605" "0000000000123" "0000012345678" "0000000000123"
+  "Jasmine 🍚: rice" "300 g" "UNIT" (Just 240) Nothing "HIGH"
+  (Just True) (Just True) Nothing "07" "3"
+
+stores : Text
+stores = "GG1 101 stores 48105"
+
+search : Text
+search = "GG1 102 search 01800605 café  & 🍚"
+
+refresh : Text
+refresh = "GG1 103 refresh 01800605 0000000000210 0000000000123"
+
+-- Simulate untrusted input without first checking it on the sending side.
+wire : Text → Text → Text → Text
+wire source request projection = encode_fields ["GG1", source, request, projection]
+
+round_trip : Text → Text → Text → Bool
+round_trip source request projection =
+  let reply = reader_reply source request projection
+  in reply ≟ Right (wire source request projection) &&
+     (reply >>= open_reply request) ≟ Right (source, projection)
+
+invalid : Text → Text → Bool
+invalid request projection =
+  refused (reader_reply "demo" request projection) &&
+  refused (open_reply request (wire "demo" request projection))
+
+change_price : Text → Text
+change_price price = encode_fields ["kroger-offers-v1", encode_fields
+  [rice.location_id, rice.product_id, rice.item_id, rice.upc, rice.description, rice.size_label,
+   rice.sold_by, price, "", rice.stock_level, "yes", "yes", "", rice.aisle, rice.shelf]]
+
+fifty : List KrogerOffer
+fifty = map (\index ⇒ { product_id := "00000000000" ++ show index,
+  item_id := "00000000001" ++ show index } rice) (the (List Number) [10..59])
+
+kroger_exchange_checks : List (Text, Bool)
+kroger_exchange_checks =
+  let product = encode_offers [rice]
+      shops = encode_locations [location]
+      receipt = wire "demo" search product
+      milk = { product_id := "0000000000210", item_id := "0000023456782" } rice
+      other_size = { item_id := "0000012345679", size_label := "1 kg" } rice
+      maximum = "GG1 12345678901234567890 refresh 01800605 " ++ joinBy " " (map product_id fifty)
+      huge = pack (replicate 12000 '9')
+      many_fields = concat (replicate 4000 "0:")
+  in [("ZIP command preserves leading zeroes", reader_fields "GG1 1 stores 02139" ≟ Right ["stores", "02139"]),
+      ("search keeps spaces and Unicode", reader_fields search ≟ Right ["search", "01800605", "café  & 🍚"]),
+      ("refresh sends only store and product IDs", reader_fields refresh ≟
+        Right ["refresh", "01800605", "0000000000210", "0000000000123"]),
+      ("ticket requires a canonical positive decimal up to 20 digits",
+        all (\ticket ⇒ refused (reader_fields ("GG1 " ++ ticket ++ " stores 48105")))
+          ["", "0", "01", "-1", "+1", "1.0", "١", "123456789012345678901", huge]),
+      ("reject commands outside the phone catalog protocol",
+        all (refused . reader_fields) ["GG2 1 stores 48105", "GG1 1 plan 01800605", "GG1 1 cart",
+          "GG1 1 product 01800605 0000000000123", "GG1 1 store 01800605", "GG1 1 stores 48105 extra"]),
+      ("reject malformed arguments", all (refused . reader_fields)
+        ["GG1 1 stores 4810x", "GG1 1 search 01800605 ab", "GG1 1 search 1800605 rice",
+         "GG1 1 search 01800605  rice", "GG1 1 search 01800605 rice ",
+         "GG1 1 search 01800605 a b c d e f g h i", "GG1 1 refresh 01800605",
+         "GG1 1 refresh 01800605 123", refresh ++ " 0000000000123"]),
+      ("no multiline or hidden direction controls", all
+        (\c ⇒ refused (reader_fields (search ++ pack [c])) &&
+               invalid search (encode_offers [{ description := "rice" ++ pack [c] ++ "milk" } rice]))
+        ['\t', '\n', '\r', chr 0, chr 127, chr 133, chr 8232, chr 8233, chr 8238, chr 8294]),
+      ("all reader modes preserve store labels", all (\source ⇒ round_trip source stores shops)
+        ["production", "certification", "fixture", "demo"]),
+      ("an arbitrary source cannot label a reply", refused (reader_reply "live" stores shops) &&
+        refused (open_reply stores (wire "live" stores shops))),
+      ("nearby stores may have a different ZIP", round_trip "demo" stores
+        (encode_locations [{ zip_code := "48104" } location])),
+      ("empty search pages are allowed", round_trip "demo" stores (encode_locations []) &&
+        round_trip "demo" search (encode_offers [])),
+      ("reject wrong projection type", invalid search shops && invalid stores product),
+      ("reject repeated stores and malformed identities", invalid stores (encode_locations [location, location]) &&
+        invalid stores (encode_locations [{ location_id := "bad" } location])),
+      ("preserve emoji, embedded colon and unknown availability", round_trip "production" search product),
+      ("short item identifiers can still be displayed", round_trip "demo" search
+        (encode_offers [{ item_id := "012", upc := "alternate" } rice])),
+      ("replies match ticket, store, term and exact spacing", all (\request ⇒ refused (open_reply request receipt))
+        ["GG1 103 search 01800605 café  & 🍚", "GG1 102 search 00009999 café  & 🍚",
+         "GG1 102 search 01800605 café & 🍚", "GG1 102 search 01800605 rice", stores]),
+      ("reject unrelated stores and duplicate variants", invalid search
+        (encode_offers [{ location_id := "00009999" } rice]) && invalid search (encode_offers [rice, rice])),
+      ("distinct variants share one refreshed product ID", round_trip "fixture" refresh
+        (encode_offers [rice, other_size, milk])),
+      ("reject partial and extra product details", invalid refresh product &&
+        invalid refresh (encode_offers []) && invalid refresh (encode_offers [rice, milk, other_size,
+          { product_id := "0000000000211" } milk])),
+      ("fifty products fit the bounded review", round_trip "demo" maximum (encode_offers fifty) &&
+        refused (reader_fields (maximum ++ " 0000000000100"))),
+      ("search pages have at most ten products", invalid search (encode_offers (take 11 fifty))),
+      ("reject malformed prices before parsing arbitrary precision integers",
+        all (invalid search . change_price) ["0240", "2.40", "-1", "100000000", huge]),
+      ("reject control characters and text fields over the limit", invalid search
+        (encode_offers [{ description := pack (replicate 257 '🍚') } rice]) && refused (open_reply search (receipt ++ "\n"))),
+      ("reject truncated, noncanonical and trailing frames",
+        all (refused . open_reply search) [substr 0 (minus (length receipt) 1) receipt,
+          "0" ++ receipt, receipt ++ "0:", huge ++ ":x", "16384:x", "3:GG2"]),
+      ("limit frames in the envelope, offer list and nested rows",
+        refused (open_reply search many_fields) && invalid search ("16:kroger-offers-v1" ++ many_fields) &&
+        invalid search (encode_fields ["kroger-offers-v1", many_fields]) &&
+        invalid stores (encode_fields ["kroger-locations-v1", huge ++ ":x"])),
+      ("reject oversized replies", refused (open_reply search (huge ++ huge)) &&
+        refused (reader_reply "demo" search (huge ++ huge)))]
+
+%export "dex:kroger_exchange_checks"
+main : IO ()
+main = do
+  observed ← traverse (\(name, passed) ⇒ do
+    putStrLn ((if passed then "PASS " else "FAIL ") ++ name)
+    pure passed) kroger_exchange_checks
+  if all id observed then putStrLn ("kroger_exchange_checks " ++ show (length observed)) else exitFailure

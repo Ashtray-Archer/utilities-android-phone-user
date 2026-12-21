@@ -1,0 +1,54 @@
+#!/usr/bin/env grease
+# Run the native storefront's pure Kroger checks without an account or network.
+set -eu -o pipefail
+if (len(ARGV) !== 4) {
+  echo 'usage: grease check-kroger.grease APPLICATION FRONTEND GREASE FRESH_DIRECTORY' >&2
+  exit 2
+}
+for path in (ARGV) { if (path[0] !== '/') { echo 'FAIL absolute paths required' >&2; exit 2 } }
+var application = ARGV[0]
+var frontend = ARGV[1]
+var grease = ARGV[2]
+var output = ARGV[3]
+test ! -e "$output"
+test "$(git -C "$frontend" rev-parse HEAD)" = 2bce7677f513d711875e978bd6f5ad28b9e54d58
+git -C "$frontend" diff --quiet HEAD
+var runtime = "$frontend/_/build/exec"
+var prefix = "$frontend/_/bootstrap-build"
+var libraries = "$prefix/idris2-0.8.0"
+var source = "$output/source"
+mkdir -p "$output"
+"$grease" "$application/green-grocer/_/stage-storefront-sources.grease" "$application" "$source"
+setglobal ENV.IDRIS2_PREFIX = prefix
+setglobal ENV.IDRIS2_DATA = "$frontend/_/support"
+setglobal ENV.IDRIS2_LIBS = "$runtime/idris2_app"
+setglobal ENV.IDRIS2_PATH = "$libraries/base-0.8.0:$libraries/prelude-0.8.0"
+setglobal ENV.CHEZ = "$frontend/_/.tools/bin/scheme"
+git -C "$application" rev-parse HEAD > "$output/application-revision.txt"
+git -C "$application" status --porcelain > "$output/application-status.txt"
+cd "$source"
+sha256sum "$runtime/idris2" "$runtime/idris2_app/idris2.so" *.idric > "$output/inputs.sha256"
+proc check(module, marker, count) {
+  printf '\033[36mACTION\033[0m %s\n' "$module"
+  if ! "$runtime/idris2" --cg chez --source-dir "$source" --build-dir "$output/build" \
+    --output-dir "$output" "$source/$module.idric" -o "$module" > "$output/$module.compile" 2>&1 {
+    cat "$output/$module.compile" >&2
+    exit 1
+  }
+  if grep -E '^[[:space:]]*(Error:|INTERNAL ERROR|Warning: compiling hole)' "$output/$module.compile" {
+    exit 1
+  }
+  cp "$runtime/idris2_app/libidris2_support.so" "$output/${module}_app/"
+  "$output/$module" > "$output/$module.stdout" 2> "$output/$module.stderr"
+  test ! -s "$output/$module.stderr"
+  test "$(grep -c '^PASS ' "$output/$module.stdout")" = "$count"
+  test "$(wc -l < "$output/$module.stdout")" = "$[int(count) + 1]"
+  grep -xF "$marker $count" "$output/$module.stdout"
+}
+check KrogerJsonChecks kroger_json_checks 16
+check KrogerInputChecks kroger_input_checks 8
+check KrogerChecks kroger_checks 27
+check KrogerExchangeChecks kroger_exchange_checks 26
+check KrogerReaderChecks kroger_reader_checks 20
+sha256sum -c --quiet "$output/inputs.sha256"
+printf '\033[32mPASS\033[0m 97 Kroger host checks, using synthetic replies\n'

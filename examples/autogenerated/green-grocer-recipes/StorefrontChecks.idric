@@ -5,6 +5,7 @@ import RecipeShopping
 import RecipeStorage
 import RecipeSession
 import RecipeScreen
+import ShoppingTrip
 import Data.List
 import Data.Text
 
@@ -46,6 +47,27 @@ filtered_recipe pantry_count =
 legacy : Text
 legacy = encode_fields ["green-grocer-session-v1","","","","","","","",encode_fields ["recipes"],"","no",""]
 
+pick_summary : ShoppingState → List (Text, Text, Number)
+pick_summary state = map (\pick ⇒ (pick.pick_store, pick.pick_sku, pick.pick_packs)) state.picked_packs
+
+list_text : ShoppingState → List Text
+list_text state = map text (recipe_view state).rows
+
+check_loaded_list : List TripPick → Either Text ShoppingState
+check_loaded_list picks =
+  map (\restored ⇒ click ["shop-list"] ({ picked_packs := restored } (storefront_start 3)))
+    (decode_trip (encode_trip picks))
+
+saved_rice : TripPick
+saved_rice = Picked "indian" "0001" "Long-grain basmati rice" "10 lb bag" 1899 2
+
+saved_rake : TripPick
+saved_rake = Picked "hardware" "0001" "Fan leaf rake, 24 in" "1 rake" 1799 1
+
+refused : Either Text (List TripPick) → Bool
+refused (Left _) = True
+refused (Right _) = False
+
 export
 storefront_checks : List (Text, Bool)
 storefront_checks =
@@ -68,13 +90,18 @@ storefront_checks =
          section = click ["shelf","hardware","Lawn and garden"] (click ["shelf","hardware","Departments"] spring)
      in offered ["shop-add","hardware","0001"] section),
    ("unknown and sold-out products have no add control",
-     let all_items = click ["shelf","hardware","All products"] (click ["shelf","hardware",""] (storefront_start 10)) in
-       not (offered ["shop-add","hardware","0023"] all_items) && not (offered ["shop-add","hardware","0026"] all_items)),
+     let all_items = click ["shelf","hardware","All products"] (click ["shelf","hardware",""] (storefront_start 10))
+         groceries = click ["shelf","indian","Fresh produce"] (click ["shelf","indian","Departments"]
+           (click ["shelf","indian",""] (storefront_start 10)))
+     in not (offered ["shop-add","hardware","0023"] all_items) && not (offered ["shop-add","hardware","0026"] all_items) &&
+       elem "Guavas\n$4.49 / 1 lb pack · Availability unknown · SKU 0019" (list_text groceries) &&
+       elem "Fresh curry leaves\n$1.49 / 1 packet · Sold out · SKU 0028" (list_text groceries) &&
+       not (offered ["shop-add","indian","0019"] groceries) && not (offered ["shop-add","indian","0028"] groceries)),
    ("store-scoped leading zero SKUs survive selection and session decoding", case decode_session (encode_session sample_list) of
-     Right restored ⇒ elem ("hardware","0001",1) restored.picked_packs && elem ("indian","0001",1) restored.picked_packs &&
+     Right restored ⇒ elem ("hardware","0001",1) (pick_summary restored) && elem ("indian","0001",1) (pick_summary restored) &&
        restored.store_month ≟ 10 && map text (take 1 (recipe_view restored).rows) ≟ ["Sample total $36.98"]
      Left _ ⇒ False),
-   ("removing one store's item retains the other", (click ["shop-less","hardware","0001"] sample_list).picked_packs ≟ [("indian","0001",1)]),
+   ("removing one store's item retains the other", pick_summary (click ["shop-less","hardware","0001"] sample_list) ≟ [("indian","0001",1)]),
    ("a real selection promotes a remaining grocery ingredient", offered ["shop-add","indian","0024"] (filtered_recipe 0)),
    ("pantry-covered garlic no longer takes a recipe slot", not (offered ["shop-add","indian","0024"] (filtered_recipe 2))),
    ("spice mixtures and butter are never silently substituted", all (\entry ⇒ not (snd entry ≟ "Selected recipe"))
@@ -85,4 +112,45 @@ storefront_checks =
    ("each shop shows six distinct products across all months", all all_sized [1..12]),
    ("old session opens with its recipe screen intact", case decode_session legacy of
        Right state ⇒ (recipe_view state).title ≟ "Recipes" && null state.picked_packs
-       Left _ ⇒ False)]
+       Left _ ⇒ False),
+   ("trip file restores both stores and keeps quantities through another save", case check_loaded_list [saved_rake, saved_rice] of
+       Left _ ⇒ False
+       Right restored ⇒
+         let less = click ["shop-less","indian","0001"] restored
+             rice = click ["shop-less","hardware","0001"] less
+         in list_text restored ≟ ["Sample total $55.97", "Carpenter Bros. Hardware",
+              "Fan leaf rake, 24 in · 1 rake\n1 × $17.99 = $17.99", "Indian grocery",
+              "Long-grain basmati rice · 10 lb bag\n2 × $18.99 = $37.98"] &&
+            take 1 (list_text less) ≟ ["Sample total $36.98"] &&
+            (case check_loaded_list rice.picked_packs of
+              Left _ ⇒ False
+              Right reopened ⇒ take 1 (list_text reopened) ≟ ["Sample total $18.99"] &&
+                pick_summary reopened ≟ [("indian","0001",1)])),
+   ("changed price and pack retain reviewed figures until actively accepted",
+     case check_loaded_list [{ pick_unit := "5 lb bag", pick_cents := 1000 } saved_rice] of
+       Left _ ⇒ False
+       Right restored ⇒
+         list_text restored ≟ ["Last reviewed sample total $20.00", "Indian grocery",
+           "Long-grain basmati rice · 5 lb bag\n2 × $10.00 = $20.00\nNow $18.99 / 10 lb bag"] &&
+         not (offered ["shop-add","indian","0001"] restored) &&
+         take 1 (list_text (click ["shop-review","indian","0001"] restored)) ≟ ["Sample total $37.98"]),
+   ("missing catalog item stays visible and removable", case check_loaded_list
+      [Picked "indian" "0099" "Rice replaced" "1 bag" 500 1] of
+        Left _ ⇒ False
+        Right restored ⇒
+          list_text restored ≟ ["Last reviewed sample total $5.00", "Indian grocery",
+            "Rice replaced · 1 bag\n1 × $5.00 = $5.00\nSKU 0099 is missing from this catalog"] &&
+          not (offered ["shop-add","indian","0099"] restored) &&
+          null (click ["shop-less","indian","0099"] restored).picked_packs),
+   ("duplicate, truncated and zero-pack trip data are refused",
+     refused (decode_trip (encode_trip [saved_rice, saved_rice])) &&
+     refused (decode_trip (encode_trip [saved_rice] ++ "1:")) &&
+     refused (decode_trip (encode_fields ["green-grocer-trip-v1", "1"])) &&
+     refused (decode_trip (encode_trip [{ pick_packs := 0 } saved_rice]))),
+   ("version two session quantities upgrade with catalog details",
+     let old_picks = encode_fields [encode_fields ["indian", "0001", "2"]]
+         old_session = encode_fields ["green-grocer-session-v2","","","","","","","",
+           encode_fields ["list"],"","no","","10","yes",old_picks]
+     in case decode_session old_session of
+       Left _ ⇒ False
+       Right restored ⇒ encode_trip restored.picked_packs ≟ encode_trip [saved_rice])]

@@ -1,0 +1,5 @@
+{"data":[
+  {"productId":"0000000000123","upc":"0000000000123","description":"Sample jasmine rice",
+    "aisleLocations":[{"number":"11","shelfNumber":"1"}],
+    "items":[{"itemId":"0000012345678","size":"300 g","soldBy":"UNIT","price":{"regular":2.79},"inventory":{"stockLevel":"LOW"},"fulfillment":{"instore":true,"curbside":true,"delivery":false}}]}
+]}

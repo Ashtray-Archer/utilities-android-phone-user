@@ -1,0 +1,129 @@
+module KrogerExchange
+
+import KrogerTypes
+import KrogerWire
+import RecipeStorage
+import Data.List
+import Data.List1
+import Data.Text
+
+%unbound_implicits off
+
+-- Pure exchange between two explicit user actions. reader_fields projects
+-- a request line onto the private reader's existing catalog command.
+-- reader_reply frames the source, exact request and validated projection.
+-- open_reply takes the outstanding request and one line of untrusted text.
+-- Matching a ticket prevents accidental reuse. It cannot authenticate the
+-- sender or establish that a pasted price is genuine.
+export
+reader_fields : Text → Either Text (List Text)
+
+export
+reader_reply : Text → Text → Text → Either Text Text
+
+export
+open_reply : Text → Text → Either Text (Text, Text)
+
+plain_character : Char → Bool
+plain_character character =
+  let n = ord character
+  in n >= 32 && (n < 127 || n >= 160) &&
+    not (n ≟ 1564 || n ≟ 8206 || n ≟ 8207 || (n >= 8232 && n <= 8238) ||
+         (n >= 8294 && n <= 8297) || (n >= 55296 && n <= 57343))
+
+one_line : Number → Text → Bool
+one_line limit text = length text <= limit &&
+  foldl (\safe, c ⇒ safe && plain_character c) True (unpack text)
+
+digits : Text → Bool
+digits text = all (\c ⇒ c >= '0' && c <= '9') (unpack text)
+
+reader_fields request = do
+  -- The longest request carries a 20-digit ticket and 50 product IDs.
+  if one_line 760 request then Right () else Left "Invalid reader request line"
+  "GG1" :: ticket :: fields ← pure (forget (split (≟ ' ') request))
+    | _ ⇒ Left "Expected a GG1 reader request"
+  if length ticket > 0 && length ticket <= 20 && digits ticket && not (isPrefixOf "0" ticket)
+    then Right () else Left "Invalid request number"
+  case fields of
+    ["stores", zip] ⇒ if length zip ≟ 5 && digits zip then Right fields else Left "Invalid ZIP"
+    "search" :: store :: parts ⇒
+      let term = joinBy " " parts
+      in if valid_store_id store && valid_search_term term && trim term ≟ term
+        then Right ["search", store, term] else Left "Invalid product search"
+    "refresh" :: store :: products ⇒ if valid_refresh store products
+      then Right fields else Left "Invalid product selection"
+    _ ⇒ Left "Expected stores, search or refresh"
+
+-- Preflight each framing layer before the shared decoder sees it. At most
+-- five size digits and at most the expected number of frames at this depth.
+-- Skip payloads without interpreting any colons inside text fields.
+frame_budget : Number → List Char → Bool
+frame_budget _ [] = True
+frame_budget 0 _ = False
+frame_budget (S remaining) chars =
+  case break (≟ ':') (take 6 chars) of
+    (size, ':' :: _) ⇒ case decode_whole (pack size) of
+      Right count ⇒ count <= 16384 && show count ≟ pack size &&
+        frame_budget remaining (drop (S (length size) + count) chars)
+      Left _ ⇒ False
+    _ ⇒ False
+
+bounded_fields : Number → Text → Either Text (List Text)
+bounded_fields limit text = if frame_budget limit (unpack text)
+  then decode_fields text else Left "Invalid reader framing"
+
+store_row : Text → Either Text ()
+store_row row = do
+  [store, name, street, city, region, zip] ← bounded_fields 6 row
+    | _ ⇒ Left "Invalid store row"
+  if valid_store_id store && not (trim name ≟ "") && length name <= 256 &&
+     length street <= 256 && length city <= 128 && length region <= 64 && length zip <= 16
+    then Right () else Left "Check the store details"
+
+offer_row : Text → Either Text ()
+offer_row row = do
+  [_, product, item, upc, name, size, basis, price, promo, stock,
+   _, _, _, aisle, shelf] ← bounded_fields 15 row | _ ⇒ Left "Invalid product row"
+  if valid_product_code product && not (trim item ≟ "") && length item <= 64 && length upc <= 64 &&
+     not (trim name ≟ "") && length name <= 256 && length size <= 80 &&
+     length basis <= 32 && length stock <= 64 && length aisle <= 64 && length shelf <= 64 &&
+     length price <= 8 && length promo <= 8
+    then Right () else Left "Check the product details"
+
+check_projection : List Text → Text → Either Text ()
+check_projection ["stores", _] projection = do
+  "kroger-locations-v1" :: rows ← bounded_fields 11 projection | _ ⇒ Left "Expected stores"
+  _ ← traverse store_row rows
+  _ ← read_locations projection
+  Right ()
+check_projection (action :: store :: arguments) projection = do
+  "kroger-offers-v1" :: rows ← bounded_fields 101 projection | _ ⇒ Left "Expected products"
+  _ ← traverse offer_row rows
+  offers ← read_offers store projection
+  let received = nub (map product_id offers)
+  if not (encode_offers offers ≟ projection) then Left "Invalid product encoding"
+    else if action ≟ "search" then
+      if length received <= 10 then Right () else Left "Too many search results"
+    else if action ≟ "refresh" && length received ≟ length arguments &&
+            all (\product ⇒ elem product arguments) received
+      then Right () else Left "Incomplete or unrelated product details"
+check_projection _ _ = Left "Invalid reader operation"
+
+open_reply expected line = do
+  fields ← reader_fields expected
+  if one_line 16384 line then Right () else Left "Paste a single reader line of at most 16384 characters"
+  ["GG1", source, request, projection] ← bounded_fields 4 line
+    | _ ⇒ Left "Expected a GG1 reader reply"
+  if request ≟ expected then Right () else Left "Reply belongs to another request"
+  if elem source ["demo", "fixture", "certification", "production"]
+    then Right () else Left "Unknown reader source"
+  check_projection fields projection
+  Right (source, projection)
+
+reader_reply source request projection = do
+  if length source <= 13 && length request <= 760 && length projection <= 16384
+    then Right () else Left "Reader reply too large"
+  let line = encode_fields ["GG1", source, request, projection]
+  _ ← open_reply request line
+  Right line

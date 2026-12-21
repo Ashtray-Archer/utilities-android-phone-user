@@ -1,0 +1,323 @@
+module KrogerVisit
+
+import public KrogerTypes
+import public KrogerWire
+import RecipeShopping
+import RecipeStorage
+import RecipeDraft
+import Data.List
+import Data.Maybe
+import Data.Text
+
+%unbound_implicits off
+
+-- An explicit pack choice can cover an ingredient and/or extra packs.
+-- The selected quote stays separate from the latest observation.
+public export
+record KrogerPick where
+  constructor ChosenPack
+  quoted : KrogerOffer
+  extras : Number
+  ingredient : Text
+
+public export
+choice catalog_status one_of
+  browsing
+  awaiting_search
+  awaiting_details
+  details_checked
+
+public export
+record Visit where
+  constructor Visiting
+  store : KrogerLocation
+  revision : Number
+  offers : List KrogerOffer
+  picks : List KrogerPick
+  query : Text
+  page : Text
+  off_page : List KrogerOffer
+  status : catalog_status
+  reader_source : Text
+  reader_stores : List KrogerLocation
+
+export
+new_visit : KrogerLocation → Visit
+new_visit store = Visiting store 0 [] [] "" "browse" [] browsing "" []
+
+export
+switch_store : KrogerLocation → Visit → Visit
+switch_store store visit = { revision := S visit.revision, reader_source := visit.reader_source } (new_visit store)
+
+-- Keep at most one observation per selected item outside the current page.
+-- Never fill missing data from the quote that the shopper originally chose.
+selected_rows : List KrogerPick → List KrogerOffer → List KrogerOffer
+selected_rows picks rows =
+  let keys = map (offer_key . quoted) picks
+  in filter (\offer ⇒ elem (offer_key offer) keys) rows
+
+without_page : List KrogerOffer → List KrogerOffer → List KrogerOffer
+without_page visible rows =
+  let keys = map offer_key visible
+  in filter (\offer ⇒ not (elem (offer_key offer) keys)) rows
+
+export
+request_products : Text → Visit → Visit
+request_products term visit = { revision := S visit.revision, query := term,
+  off_page := selected_rows visit.picks (visit.offers ++ visit.off_page),
+  offers := [], page := "browse", status := awaiting_search } visit
+
+export
+receive_products : Number → Text → Visit → Either Text Visit
+receive_products generation response visit = do
+  awaiting_search ← pure visit.status | _ ⇒ Left "No pending product search"
+  if generation ≟ visit.revision then Right () else Left "Expired product request"
+  offers ← read_offers visit.store.location_id response
+  Right ({ offers := offers, off_page := without_page offers visit.off_page,
+    revision := S visit.revision, status := browsing } visit)
+
+export
+chosen_products : Visit → List Text
+chosen_products visit = nub (map (product_id . quoted) visit.picks)
+
+export
+request_details : Visit → Visit
+request_details visit = { revision := S visit.revision, status := awaiting_details,
+  page := "review" } visit
+
+-- The host accepts one bounded set of distinct products per invocation.
+-- Item identities, quantities and household data stay on this side.
+export
+detail_command : Visit → Either Text Text
+detail_command visit = do
+  awaiting_details ← pure visit.status | _ ⇒ Left "No pending detail request"
+  let products = chosen_products visit
+      location = visit.store.location_id
+  if not (valid_refresh location products)
+    then Left "Check the store and selected products"
+    else Right (joinBy "\t" ("refresh" :: location :: products))
+
+-- Unlike a search page, this is an authoritative replacement for every
+-- selected product. A missing variant must never fall back to an old row.
+export
+receive_details : Number → Text → Visit → Either Text Visit
+receive_details generation response visit = do
+  if generation ≟ visit.revision then Right () else Left "Expired detail request"
+  _ ← detail_command visit
+  rows ← read_offers visit.store.location_id response
+  let expected = chosen_products visit
+      returned = nub (map product_id rows)
+  if length expected ≟ length returned && all (\key ⇒ elem key expected) returned
+    then Right () else Left "Incomplete or unrelated product details"
+  let update : KrogerOffer → Maybe KrogerOffer
+      update = \old ⇒ if elem old.product_id expected
+        then find (\item ⇒ offer_key item ≟ offer_key old) rows else Just old
+      visible = mapMaybe update visit.offers
+  Right ({ offers := visible, off_page := without_page visible (selected_rows visit.picks rows),
+    revision := S visit.revision, status := details_checked } visit)
+
+status_text : catalog_status → Text
+status_text browsing = "browse"
+status_text awaiting_search = "search"
+status_text awaiting_details = "details"
+status_text details_checked = "checked"
+
+read_status : Text → Either Text catalog_status
+read_status "browse" = Right browsing
+read_status "search" = Right awaiting_search
+read_status "details" = Right awaiting_details
+read_status "checked" = Right details_checked
+read_status _ = Left "Invalid Kroger review status"
+
+export
+encode_visit : Visit → Text
+encode_visit visit = encode_fields ["kroger-visit-v3", encode_locations [visit.store],
+  show visit.revision, encode_offers visit.offers, encode_fields (map describe visit.picks),
+  visit.query, visit.page, encode_offers visit.off_page, status_text visit.status,
+  visit.reader_source, encode_locations visit.reader_stores]
+  where
+    describe : KrogerPick → Text
+    describe pick = encode_fields [encode_offer pick.quoted, show pick.extras, pick.ingredient]
+
+export
+read_visit : Text → Either Text Visit
+read_visit text = do
+  ["kroger-visit-v3", store, serial, products, choices, term, page, retained, phase, source, locations] ← decode_fields text
+    | _ ⇒ Left "Invalid Kroger session"
+  [location] ← read_locations store | _ ⇒ Left "Choose one store"
+  stores ← read_locations locations
+  generation ← decode_whole serial
+  offers ← read_offers location.location_id products
+  other ← read_offers location.location_id retained
+  status ← read_status phase
+  rows ← decode_fields choices
+  picks ← traverse read_pick rows
+  let keys = map (offer_key . quoted) picks
+  if length (nub keys) ≟ length keys &&
+     length (without_page offers other) ≟ length other &&
+     length (selected_rows picks other) ≟ length other &&
+     all (\pick ⇒ pick.quoted.location_id ≟ location.location_id) picks &&
+     elem source ["", "pending", "demo", "fixture", "certification", "production"] &&
+     (null stores || (page ≟ "stores" && not (source ≟ ""))) &&
+     elem page ["browse","stores","review","preview"]
+    then Right (Visiting location generation offers picks term page other status source stores)
+    else Left "Invalid Kroger selection"
+  where
+    read_pick : Text → Either Text KrogerPick
+    read_pick row = do
+      [offer, amount, ingredient] ← decode_fields row | _ ⇒ Left "Invalid pack"
+      item ← read_offer offer
+      extra ← decode_whole amount
+      if extra ≟ 0 && ingredient ≟ "" then Left "Empty pack"
+        else Right (ChosenPack item extra ingredient)
+
+export
+stock : KrogerOffer → availability_kind
+stock item = case item.stock_level of
+  "HIGH" ⇒ in_stock
+  "LOW" ⇒ in_stock
+  "TEMPORARILY_OUT_OF_STOCK" ⇒ out_of_stock
+  _ ⇒ availability_unknown
+
+export
+pack_measure : KrogerOffer → Maybe Measure
+pack_measure item = if not (toLower item.sold_by ≟ "unit") then Nothing
+  else case words (toLower item.size_label) of
+    [digits, "fl", "oz"] ⇒ fluid digits 128
+    [digits, "gal"] ⇒ fluid digits 1
+    [digits, "gallon"] ⇒ fluid digits 1
+    [digits, unit] ⇒ case parse_quantity digits of
+      Left _ ⇒ Nothing
+      Right amount ⇒ if amount.numerator ≟ 0 then Nothing else case unit of
+        "g" ⇒ Just (measure grams amount)
+        "kg" ⇒ Just (measure kilograms amount)
+        "ml" ⇒ Just (measure millilitres amount)
+        "l" ⇒ Just (measure litres amount)
+        -- One avoirdupois pound is exactly 453.59237 g, divided into
+        -- sixteen ounces. scale_amount takes the denominator minus one.
+        "oz" ⇒ Just (measure grams (scale_amount amount 28349523125 999999999))
+        "lb" ⇒ Just (measure grams (scale_amount amount 45359237 99999))
+        "ct" ⇒ if denominator amount ≟ 1 then Just (measure each amount) else Nothing
+        _ ⇒ Nothing
+    _ ⇒ Nothing
+  where
+    -- US liquid gallon, exactly 231 cubic inches at 25.4 mm per inch.
+    -- Refuse ambiguous dry pint/quart and unparsed multipack labels.
+    fluid : Text → Number → Maybe Measure
+    fluid digits divisor = case parse_quantity digits of
+      Right amount ⇒ if amount.numerator ≟ 0 then Nothing else
+        Just (measure millilitres (scale_amount amount 3785411784 (minus (1000000 × divisor) 1)))
+      Left _ ⇒ Nothing
+
+export
+eligible : KrogerOffer → Bool
+eligible item = case (stock item, item.regular_cents) of
+  (in_stock, Just (S _)) ⇒ toLower item.sold_by ≟ "unit" && not (trim item.size_label ≟ "") &&
+    not (item.description ≟ "") && item.pickup ≟ Just True &&
+    valid_store_id item.location_id && valid_product_code item.product_id && valid_product_code item.item_id
+  _ ⇒ False
+
+export
+matches_ingredient : KrogerOffer → Requirement → Bool
+matches_ingredient offer need = case pack_measure offer of
+  Nothing ⇒ False
+  Just amount ⇒ same_dimension amount.dimension need.required_dimension &&
+    not (trim need.required_name ≟ "") &&
+    isInfixOf (words (toLower need.required_name)) (words (toLower offer.description))
+
+export
+requirements : ShoppingState → Either Text (List NetRequirement)
+requirements state = map (map (subtract_pantry state.pantry))
+  (requirements_for state.saved_recipes state.selections)
+
+export
+pick_for : Text → Visit → Maybe KrogerPick
+pick_for key visit = find (\pick ⇒ offer_key pick.quoted ≟ key) visit.picks
+
+-- A changed quote cannot inherit approval, even for the same UPC.
+export
+current_offer : KrogerPick → Visit → Maybe KrogerOffer
+current_offer pick visit = find (\offer ⇒ offer_key offer ≟ offer_key pick.quoted)
+  (visit.offers ++ visit.off_page)
+
+export
+still_current : KrogerPick → Visit → Bool
+still_current pick visit = case current_offer pick visit of
+  Nothing ⇒ False
+  Just offer ⇒ offer.location_id ≟ visit.store.location_id &&
+    encode_offer offer ≟ encode_offer pick.quoted && eligible offer
+
+export
+choose : KrogerOffer → Number → Text → Visit → Visit
+choose offer extra ingredient visit =
+  let other = filter (\pick ⇒ not (offer_key pick.quoted ≟ offer_key offer)) visit.picks
+      retained = if ingredient ≟ "" then other else map
+        (\pick ⇒ if pick.ingredient ≟ ingredient then { ingredient := "" } pick else pick) other
+      next = ChosenPack offer extra ingredient :: retained
+      chosen = filter (\pick ⇒ pick.extras > 0 || not (pick.ingredient ≟ "")) next
+  in { picks := chosen, off_page := selected_rows chosen visit.off_page,
+       revision := S visit.revision, status := browsing,
+       page := if visit.page ≟ "browse" then "browse" else "review" } visit
+
+-- The planner sees a unique saleable variant, never merely the first item
+-- under a shared product ID. UPC stays separate for the cart boundary.
+as_product : Text → KrogerOffer → Maybe Product
+as_product identity offer = do
+  unit ← pack_measure offer
+  Just (SaleableProduct (offer_key offer) (AtStore "Kroger" offer.location_id)
+    (encode_fields [offer.product_id, offer.item_id]) (Just offer.item_id) (IngredientNamed identity)
+    offer.description unit offer.regular_cents (stock offer) (encode_offer offer))
+
+export
+planned : ShoppingState → Visit → Either Text (List planned_line)
+planned state visit = do
+  needed ← requirements state
+  let store = AtStore "Kroger" visit.store.location_id
+      approval : KrogerPick → Maybe ApprovedMatch
+      approval = \pick ⇒ do
+        want ← find (\net ⇒ net.demand.required_ingredient.ingredient_text ≟ pick.ingredient &&
+          matches_ingredient pick.quoted net.demand) needed
+        item ← as_product pick.ingredient pick.quoted
+        case approve_match want.demand item False of
+          Left _ ⇒ Nothing
+          Right match ⇒ Just match
+      fresh : KrogerPick → Maybe Product
+      fresh = \pick ⇒ if still_current pick visit then as_product pick.ingredient pick.quoted else Nothing
+  Right (shopping_plan store needed (mapMaybe approval visit.picks) (mapMaybe fresh visit.picks))
+
+export
+quantity_for : List planned_line → KrogerPick → Number
+quantity_for lines pick = pick.extras + sum (map for_recipe lines)
+  where
+    for_recipe : planned_line → Number
+    for_recipe (ready _ line) = if line.purchase_product.internal_product_identity ≟ offer_key pick.quoted
+      then line.packages else 0
+    for_recipe _ = 0
+
+export
+regular_total : List planned_line → Visit → Maybe Number
+regular_total lines visit = case visit.status of
+  details_checked ⇒ if plan_complete lines && all (\pick ⇒ still_current pick visit) visit.picks
+    then map sum (traverse subtotal visit.picks) else Nothing
+  _ ⇒ Nothing
+  where
+    subtotal : KrogerPick → Maybe Number
+    subtotal pick = map (× quantity_for lines pick) pick.quoted.regular_cents
+
+export
+preview_request : ShoppingState → Visit → Either Text Text
+preview_request state visit = do
+  details_checked ← pure visit.status | _ ⇒ Left "Check current product details before preview"
+  lines ← planned state visit
+  let codes = map (item_id . quoted) visit.picks
+  if null codes || not (length codes ≟ length (nub codes)) then Left "Choose one pack per UPC"
+    else if not (isJust (regular_total lines visit)) then Left "Resolve every item and review current prices"
+    else do
+      rows ← traverse (cart_item lines) visit.picks
+      Right ("{\"items\":[" ++ joinBy "," rows ++ "]}")
+  where
+    cart_item : List planned_line → KrogerPick → Either Text Text
+    cart_item lines pick =
+      let amount = quantity_for lines pick
+      in if amount ≟ 0 || amount > 2147483647 then Left "Check the package count"
+         else Right ("{\"upc\":\"" ++ pick.quoted.item_id ++ "\",\"quantity\":" ++ show amount ++ ",\"modality\":\"PICKUP\"}")

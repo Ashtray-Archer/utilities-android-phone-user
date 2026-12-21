@@ -81,6 +81,14 @@ state mutex while running on the native thread, then Idriç merges their result
 with newer independent draft text. Unexpected concurrent shopping changes
 refuse rather than overwriting the current session.
 
+For a keyboard edit, Idriç returns the acceptance flag, the next session,
+its view and its input snapshot in one reply. Native code validates the
+session and decodes the view before replacing all three references under
+the same mutex. The renderer can repaint that revision and Android can
+ask for surrounding text without repeatedly decoding the whole shopping
+trip. A navigation or file commit drops both derived values. An unsupported
+command or an unreadable session returns a refusal without a new projection.
+
 ## Import and private files
 
 Import opens Android's ACTION_OPEN_DOCUMENT picker on the UI thread. The native
@@ -112,7 +120,7 @@ Canonical backend main remains a separate source identity.
 NDK 29.0.14206865 compiles the native SDK adapter; the checked Idriç compiler
 emits application semantics and callback DEX. Android platform/build-tools 36
 package A1/armeabi-v7a, C67/arm64-v8a and x86_64 candidates. Package
-`org.isomorphisms.greengrocer` remains stable, version code is 2, and the existing
+`org.isomorphisms.greengrocer` remains stable, version code is 3, and the existing
 public test certificate is
 `de9b1d47c5a65e6d46a204b79dd9ee566b9d3c9832ba81ebc4213d3392e92ff9`.
 Native libraries must be stored, 16 KiB ZIP-aligned and byte-identical after
@@ -136,11 +144,11 @@ without arguments:
 | Gate | Required observation |
 | --- | --- |
 | Existing planner/codec | 52 + 24 cases, 14 changing runtime inputs and 11 compiled mutants, including strict file effects, API29/API34 ART |
-| Screen/session | 32 cases, including 16 for storefronts, run on host and compared with ART by CI; independent full-state semantic observations, stale-control refusals and three source mutants rejected at their named assertions |
+| Screen/session | 37 cases, including 21 for storefronts and saved trips, compared on host and ART. Three source mutants must fail their named assertions. |
 | Editor/text | 37 host and ART cases, including the full text limit; stale field and decimal mutants rejected at their named assertions |
 | Native text boundary | Unicode/NUL, every truncated prefix, schema, surrogate and budget checks; compiled surrogate mutant exits at the expected assertion |
 | Candidate packaging | Actual checked DEX and callback bytes, stable signer/version, three ABI builds, independent finished-APK receipt verification |
-| Installed x86_64 app | Own app UID, exact installed APK, both store displays for the device month, 12 recipe screen states, real touch input, saved UTF-8 bytes and distinct-PID cold reopening, API29/API34 |
+| Installed x86_64 app | Real touches on API 29 and 34 cover both stores, the exact two-store total, cold reopening, failed trip save and retry, and the existing recipe screens and file checks. |
 | Installed editor | 36 host-projected views, real InputMethodService connection, composition, supplementary characters/NUL, selection, clipboard, stale-connection refusal, invalid servings, failed save/retry, exact demand and edited-file cold reopening, API29/API34 |
 | Import callback | Real picker opening followed by an **injected SDK file-URI result**, then actual native worker and Idriç save; not provider-grant or human selection qualification |
 | Physical A1/C67 and independent producer promotion | NOT_RUN |

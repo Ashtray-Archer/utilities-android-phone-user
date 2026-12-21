@@ -1,0 +1,160 @@
+module KrogerFixture
+
+import Data.List
+import Data.Text
+import Network.Socket
+import Network.Socket.Raw
+import System
+import System.File
+
+-- Independent, loopback-only HTTP observer. Every expected request and
+-- response is synthetic. No client code is imported to derive expectations.
+%unbound_implicits off
+%default covering
+
+failed : {a : Type} → Text → IO a
+failed reason = do
+  _ ← fPutStrLn stderr ("FAIL observer " ++ reason)
+  exitFailure
+
+expected : Text → Text → Text → Text → Text
+expected bearer port line form =
+  line ++ " HTTP/1.1\r\nHost: 127.0.0.1:" ++ port ++
+  "\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: idric-net/0.1\r\nAccept: application/json\r\n" ++
+  (if form ≟ "" then "Authorization: Bearer " ++ bearer ++ "\r\n\r\n"
+   else "Content-Type: application/x-www-form-urlencoded\r\nAuthorization: Basic Zml4dHVyZTp0ZXN0\r\nContent-Length: " ++
+        show (length form) ++ "\r\n\r\n" ++ form)
+
+observe : Socket → Text → IO ()
+observe client remaining = if remaining ≟ "" then pure () else do
+  Right (chunk, size) ← recv client 4096 | Left _ ⇒ failed "reading request"
+  if size > 0 && isPrefixOf chunk remaining
+    then observe client (substr (length chunk) (length remaining) remaining)
+    else failed "unexpected request bytes"
+
+exchange_as : Text → Socket → Text → Text → Text → Text → Int → IO ()
+exchange_as bearer listener port line form body status = do
+  Right (client, _) ← accept listener | Left _ ⇒ failed "accept"
+  observe client (expected bearer port line form)
+  let response = "HTTP/1.1 " ++ show status ++ " Fixture\r\nContent-Type: application/json\r\nContent-Length: " ++
+        show (length body) ++ "\r\nConnection: close\r\n\r\n" ++ body
+  Right count ← send client response | Left _ ⇒ failed "response"
+  close client
+  if count ≟ cast (length response) then putStrLn (line ++ "\t" ++ show status)
+    else failed "short response"
+
+fixture : Text → IO Text
+fixture path = do
+  Right body ← readFile path | Left _ ⇒ failed "missing synthetic input"
+  if all (\c ⇒ ord c < 128) (unpack body) then pure body else failed "fixture must be ASCII"
+
+main : IO ()
+main = do
+  [_, directory, port_file] ← getArgs | _ ⇒ failed "fixture directory and port file required"
+  stores ← fixture (directory ++ "/stores.json")
+  store ← fixture (directory ++ "/store.json")
+  rice ← fixture (directory ++ "/rice.json")
+  alternate ← fixture (directory ++ "/alternate.json")
+  detail ← fixture (directory ++ "/rice-detail.json")
+  staples ← fixture (directory ++ "/staples.json")
+  milk ← fixture (directory ++ "/milk-detail.json")
+  Right listener ← socket AF_INET Stream 0 | Left _ ⇒ failed "socket"
+  0 ← bind listener (Just (IPv4Addr 127 0 0 1)) 0 | _ ⇒ failed "bind"
+  0 ← listen listener | _ ⇒ failed "listen"
+  port ← map show (getSockPort listener)
+  Right () ← writeFile port_file port | Left _ ⇒ failed "port announcement"
+  let exchange = exchange_as "synthetic-test-only"
+      token = "{\"access_token\":\"synthetic-test-only\",\"token_type\":\"bearer\",\"expires_in\":1800}"
+      form = "grant_type=client_credentials"
+      product_form = form ++ "&scope=product.compact"
+      authorize = exchange listener port "POST /v1/connect/oauth2/token"
+      request = \target ⇒ exchange listener port ("GET /v1/" ++ target) ""
+      page = "products?filter.locationId=01800605&filter.term=rice&filter.limit=10"
+      product = "products/0000000000123?filter.locationId=01800605"
+  authorize form token 200
+  request "locations?filter.zipCode.near=48105&filter.limit=10" stores 200
+  authorize form token 200
+  request "locations/01800605" store 200
+  authorize product_form token 200
+  request page rice 200
+  authorize product_form token 200
+  request product detail 200
+  authorize product_form token 200
+  request "products?filter.locationId=00009999&filter.term=rice&filter.limit=10" alternate 200
+  authorize product_form token 200
+  request "products?filter.locationId=01800605&filter.term=caf%C3%A9%20%26%20%F0%9F%8D%9A&filter.brand=A%2BB%2F%25&filter.start=11&filter.limit=10" "{\"data\":[]}" 200
+  authorize product_form token 200
+  request "products?filter.locationId=01800605&filter.brand=Example&filter.limit=10" rice 200
+  authorize product_form token 200
+  request "products/0000000000124?filter.locationId=01800605" detail 200
+  authorize form token 200
+  request "locations/00009999" store 200
+  authorize product_form token 200
+  request page "{\"data\":[" 200
+  authorize product_form token 200
+  request page "{\"error\":\"internal example\"}" 429
+  authorize product_form token 200
+  request page "{\"error\":\"internal example\"}" 401
+  authorize product_form "{\"access_token\":\"synthetic-test-only\",\"token_type\":\"bearer\",\"expires_in\":0}" 200
+  authorize product_form "{\"error\":\"internal example\"}" 403
+  -- Every plan must request only the same store and product. The server
+  -- never receives the chosen item, units, required amount or pantry.
+  let goal = \body ⇒ do
+        authorize product_form token 200
+        request product body 200
+  goal detail
+  goal detail
+  goal detail
+  goal "{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"0000000000123\",\"description\":\"Sample jasmine rice\",\"items\":[{\"itemId\":\"000001\",\"size\":\"800 g\",\"soldBy\":\"UNIT\"},{\"itemId\":\"0000012345678\",\"size\":\"300 g\",\"soldBy\":\"UNIT\"}]}}"
+  goal "{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"0000000000123\",\"description\":\"Sample jasmine rice\",\"items\":[{\"itemId\":\"000001\",\"size\":\"800 g\",\"soldBy\":\"UNIT\"},{\"itemId\":\"0000012345678\",\"size\":\"300 g\",\"soldBy\":\"WEIGHT\"}]}}"
+  goal detail
+  authorize product_form token 200
+  request product "{\"error\":\"internal example\"}" 404
+  goal "{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"0000000000123\",\"description\":\"Sample jasmine rice\",\"items\":[{\"itemId\":\"000001\",\"size\":\"800 g\",\"soldBy\":\"UNIT\"},{\"itemId\":\"0000012345678\",\"size\":\"300 g\",\"soldBy\":\"UNIT\",\"price\":{\"regular\":2.4},\"inventory\":{\"stockLevel\":\"TEMPORARILY_OUT_OF_STOCK\"},\"fulfillment\":{\"curbside\":true}}]}}"
+  authorize product_form token 200
+  request "products?filter.locationId=01800605&filter.term=milk&filter.limit=10" staples 200
+  -- Three responses per refresh, including exactly one scoped token.
+  let milk_product = "products/0000000000210?filter.locationId=01800605"
+      pair = \body, status ⇒ do
+        authorize product_form token 200
+        request milk_product milk 200
+        request product body status
+  pair detail 200
+  pair milk 200
+  pair "{\"error\":\"internal example\"}" 429
+  pair "{\"data\":[]}" 200
+  -- Expire the token while the first GET is in flight. The second GET
+  -- must never reach the observer, and no replacement token is requested.
+  authorize product_form "{\"access_token\":\"synthetic-test-only\",\"token_type\":\"bearer\",\"expires_in\":2}" 200
+  sleep 2
+  request milk_product milk 200
+  authorize product_form token 200
+  request "products?filter.locationId=00A00605&filter.term=a%20b%20c%20d%20e%20f%20g%20h&filter.start=250&filter.limit=10" "{\"data\":[]}" 200
+  goal detail
+  -- A single phone session. Verify actual bearer changes and order, not
+  -- just the number of grants. No request may follow an incomplete batch.
+  let nearby = "locations?filter.zipCode.near=48105&filter.limit=10"
+      milk_page = "products?filter.locationId=01800605&filter.term=milk&filter.limit=10"
+      products = \target ⇒ exchange_as "synthetic-products" listener port ("GET /v1/" ++ target) ""
+      renewed = \target ⇒ exchange_as "synthetic-renewed" listener port ("GET /v1/" ++ target) ""
+  authorize form token 200
+  request nearby stores 200
+  request nearby stores 200
+  authorize product_form "{\"access_token\":\"synthetic-products\",\"token_type\":\"bearer\",\"expires_in\":1800}" 200
+  products page rice 200
+  products milk_page staples 200
+  products milk_product milk 200
+  products product detail 200
+  products page "{\"error\":\"internal example\"}" 401
+  -- The next user request is for milk. Never silently repeat the rice GET.
+  authorize product_form "{\"access_token\":\"synthetic-renewed\",\"token_type\":\"bearer\",\"expires_in\":1800}" 200
+  renewed milk_page staples 200
+  renewed milk_product milk 200
+  renewed product "{\"error\":\"internal example\"}" 429
+  -- Expiry between two requests requires a fresh grant for the second.
+  authorize form "{\"access_token\":\"synthetic-brief\",\"token_type\":\"bearer\",\"expires_in\":2}" 200
+  sleep 2
+  exchange_as "synthetic-brief" listener port ("GET /v1/" ++ nearby) "" stores 200
+  authorize form token 200
+  request nearby stores 200
+  close listener
