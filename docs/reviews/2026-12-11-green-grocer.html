@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Green Grocer | Code review, December 11, 2026</title>
+<style>
+:root{color-scheme:light dark;--paper:#faf9f3;--text:#172e26;--muted:#475f55;--rule:#c9d2c7;--green:#00634b;--soft:#e2efe5;--alert:#91371a}
+@media(prefers-color-scheme:dark){:root{--paper:#101b17;--text:#edf3e8;--muted:#b3c6bb;--rule:#3d5148;--green:#85deb7;--soft:#19372d;--alert:#ffb398}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--text);font:17px/1.52 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:780px;margin:auto;padding:24px clamp(16px,4.3vw,40px) 54px}header{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;color:var(--green);padding:0 0 13px;border-bottom:2px solid var(--green)}
+header,small{font:600 .78rem/1.5 ui-monospace,monospace;letter-spacing:.05em;text-transform:uppercase}
+h1,h2{font-family:Georgia,serif;font-weight:normal;line-height:1.13;letter-spacing:-.028em;text-wrap:balance}
+h1{font-size:clamp(35px,7.3vw,54px);margin:23px 0 14px}h2{font-size:clamp(26px,5vw,33px);margin:5px 0 12px}p{margin:8px 0 13px}a,summary,small{color:var(--green)}a{text-underline-offset:.17em}
+section{border-top:1px solid var(--rule);margin-top:24px;padding-top:20px}aside{padding:15px 17px;background:var(--soft);border-radius:5px;margin-top:20px}
+aside p:first-child{margin-top:0}aside p:last-child{margin-bottom:0}.alert{color:var(--alert)}
+code{font-size:.88em;overflow-wrap:anywhere}details,footer{font-size:15px;color:var(--muted)}summary{cursor:pointer;font-weight:600;padding:5px 0}
+details p{margin:5px 0 12px}strong{font-weight:660}footer{border-top:2px solid var(--rule);margin-top:25px;padding-top:13px}
+@media print{body{font-size:11pt}main{padding:0}section,aside{break-inside:avoid}details>*{display:block!important}h1{font-size:28pt}h2{font-size:19pt}summary{display:none}a{color:inherit}footer,details{font-size:9pt}}
+</style>
+</head>
+<body><main>
+<header><span>Green Grocer / Code review</span><span>11 Dec 2026</span></header>
+<h1>Can I shop one recipe at two stores?</h1>
+<p>Try buying a bulb of garlic at the Indian grocery and two bags of rice at Kroger. Green Grocer can put the garlic on a saved list. The Kroger screen still expects to find garlic at Kroger. Until every ingredient is accounted for there, it withholds the subtotal and pickup preview.</p>
+<p>The Idriç planner already supports a store choice per ingredient. I’d keep that logic, connect the visible controls to it and let the shopper assign each need to a store. Protect existing recipes before importing any more.</p>
+<aside>
+<p><strong>What the rice example establishes</strong></p>
+<p>The host test gives soup and curry the same rice ID. Their 200 g and 400 g combine. With 100 g at home, two 300 g bags at $2.40 cost <strong>$4.80</strong> and leave 100 g over. To link rice in the editor, choose <strong>Use existing</strong> in the second recipe.</p>
+<p>The recorded Android 10 emulator run adds <strong>one $2.40 bag</strong> manually. Its nine screens cover typing, search, review, preview and exit. The two-recipe trip still needs an installed test.</p>
+</aside>
+<section>
+<small class="alert">Risk of data loss</small>
+<h2>Import can replace an unrelated recipe</h2>
+<p>Two fresh installations both assign <code>recipe-1</code> to the first recipe. The importer treats a matching ID as permission to overwrite the saved file. The file replacement can succeed perfectly and still destroy the wrong recipe.</p>
+<p><strong>Test</strong> by saving soup locally, then importing curry with the same ID. Both should survive a restart unless the shopper explicitly chose replacement. For a new copy, remap foreign ingredient IDs consistently and offer deliberate links to local ingredients.</p>
+<details><summary>Import and storage code</summary>
+<p><code>RecipeDraft.idric</code> lines 83–96 creates local IDs. <code>RecipeNative.idric</code> lines 97–131 and 171–187 route imports through the edit writer. <code>RecipeFiles.idric</code> lines 19–29 writes the result. <code>RecipeShopping.idric</code> lines 491–497 replaces the in-memory entry too.</p></details>
+</section>
+<section>
+<small>Shopping across stores</small>
+<h2>The general Review screen has no way to choose a store</h2>
+<p>Recipes → Review asks for a retailer and store. Opening a shelf never sets the selection that Review reads. Hardware and Indian groceries use the saved shopping list. Kroger keeps a temporary visit. Its review sends the full recipe to the single-store planner.</p>
+<p><strong>Test</strong> with 500 g of rice needed and one bulb of garlic. Assign garlic to the Indian grocery and select its sample SKU <code>0024</code>. Assign rice to Kroger. The trip should show both assignments. Kroger should preview only the two rice bags at $4.80. Removing garlic should reopen that need. Putting something on a list should never increase pantry stock.</p>
+<details><summary>Where the workflows diverge</summary>
+<p><code>RecipeShopping.idric</code> lines 397–401, 466–472 and 507–517 support per-ingredient stores. <code>RecipeScreen.idric</code> lines 294–324 never dispatches the selection. <code>RecipeScreenChecks.idric</code> lines 57–67 inserts the store and matches directly. <code>KrogerVisit.idric</code> lines 180–194 and 206–223 require the whole plan to resolve. The garlic row is in <code>green-grocer/storefront/catalog.tsv</code> line 51.</p></details>
+</section>
+<section>
+<small>Ingredient identity</small>
+<h2>A rename can turn beans into rice</h2>
+<p>Link two rice entries, then rename the 400 g entry to beans without tapping <strong>Keep separate</strong>. The ID survives. Selecting the 200 g rice recipe last puts it first in the list, so the planner can show 600 g of rice and omit beans. Reversing the selection order changes the label.</p>
+<p><strong>Test</strong> both orders. A rename that conflicts with a linked ingredient should offer to rename the shared ingredient everywhere or split it. A split should leave 200 g of rice and 400 g of beans. Keep the existing protection against merging ingredients just because their names match.</p>
+<details><summary>Why the first name wins</summary>
+<p><code>RecipeEditor.idric</code> lines 161–172 links or separates IDs. <code>RecipeDraft.idric</code> lines 162–163 changes only the name. <code>RecipeShopping.idric</code> lines 154–169, 182–199 and 498–501 merge equal IDs and dimensions, retaining the first label. <code>KrogerChecks.idric</code> lines 28–38 constructs the shared ID directly.</p></details>
+</section>
+<section>
+<small>Before live catalog reads</small>
+<h2>Searching for milk can invalidate the rice</h2>
+<p>The sample app loads rice and milk together and filters them locally. The separate response handler replaces all offers on each search. If a milk-only result arrives after a rice selection, the rice appears to have vanished. A search result says nothing about an unrelated product’s availability.</p>
+<p><strong>Test</strong> separate rice and milk replies at the same store. Keep both selections through paging and recheck both by product and item before preview. An unchanged bag should remain valid. A one-cent increase should require fresh approval. A late reply from the previous store must have no effect.</p>
+<details><summary>Response handling and sample coverage</summary>
+<p><code>KrogerVisit.idric</code> lines 38–48, 150–158 and 206–223 use the latest results to validate every pick. <code>KrogerScreen.idric</code> lines 25–34 and 101–105 combine and filter samples. <code>KrogerChecks.idric</code> lines 107 and 133–135 use the combined shelf. Kroger documents <a href="https://www.postman.com/kroger/the-kroger-co-s-public-workspace/request/cx3ttq9/product-list">filtered, paged product searches</a>.</p></details>
+</section>
+<section>
+<small>Android navigation</small>
+<h2>Back can discard the entire Kroger visit</h2>
+<p>Review and Preview replace the current page. The previous screen is still Stores. Android Back therefore drops the active picks. Explicit Exit is already tested to discard them.</p>
+<p><strong>Test</strong> going back from Preview to Review and from Review to Products with the same packs. Keep Exit separate and clear temporary retailer details when the visit ends.</p>
+<details><summary>Back handling</summary><p><code>KrogerScreen.idric</code> lines 37–41, 197–198 and 236–244. <code>RecipeEditor.idric</code> lines 35–39 and 103. <code>RecipeShopping.idric</code> lines 532–535. <code>green-grocer/android/recipe_engine.c</code> lines 320–330.</p></details>
+</section>
+<section>
+<small>Performance</small>
+<h2>100 saved recipes imply 15,050 recipe decodes during the restore loop</h2>
+<p>For the <em>k</em>th file, restore decodes the previous <em>k</em> − 1 recipes. Validation then decodes all <em>k</em>, and preparing the screen decodes all <em>k</em> again. The loop therefore calls for 3<em>k</em> − 1 recipe decodes per step, excluding each new file’s own read and the final shopping-list restore. This is a source count assuming distinct valid files, with no timing measurement.</p>
+<p><strong>Test</strong> cold starts at 1, 10 and 100 recipes. Count decodes and measure time to the first usable Stores screen. Restore into one typed collection, validate each incoming file once and prepare the initial display once. Keep a corrupt-file test so faster loading still protects valid recipes.</p>
+<details><summary>Where the work repeats</summary><p><code>green-grocer/android/recipe_engine.c</code> lines 46–59, 104–109 and 183–204. <code>RecipeNative.idric</code> lines 133–161. <code>RecipeEditorSession.idric</code> lines 149–154. <code>RecipeSession.idric</code> lines 235–256. The app explicitly requests the repeated work. This alone says nothing about compiler efficiency.</p></details>
+</section>
+<footer>
+<strong>Evidence and limits</strong>
+<p>I checked all 290 listed file checksums, matched 53 changed files to their patch hashes, and verified identical recipe DEX bytes across the A1, C67 and emulator packages. I inspected the recorded screens and results. I did not rerun Android or the host suites. The failure cases above follow from the source and are proposed regression tests.</p>
+<p>The APK uses sample Kroger data. The separate client’s 42 recorded HTTP requests went to a local test server. There is no connected phone client, shopper login or cart write. Kroger documents a separate <a href="https://www.postman.com/kroger/the-kroger-co-s-public-workspace/request/mwiie4o/add-to-cart">authenticated cart operation</a>. Evergreen opens an <a href="https://www.evergreen-restaurant.us/online/store/evergreen/category/Classic">external menu</a>.</p>
+<p>December 11 candidate archive · <a href="https://github.com/Ashtray-Archer/utilities-android-phone-user/commit/77ae3c76c1c41bef1932d90a5fe4ae8859b7396d">Storefront base</a> · <a href="https://github.com/Ashtray-Archer/utilities-android-phone-user/issues/86">Recipe shopping requirements</a></p>
+<p>Reviewed revision <code>f68eea723a926cb035535a5729a0b6f4b46472e3</code>. All source paths start under <code>source/</code>. Bare module names are under <code>examples/autogenerated/green-grocer-recipes/</code>. Recorded results are in <code>checks/android/installed/</code>, <code>checks/host/</code> and <code>checks/http/</code>.</p>
+</footer>
+</main></body></html>
