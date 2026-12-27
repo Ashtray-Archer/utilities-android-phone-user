@@ -6,7 +6,7 @@ on:
       - 'text-pad/**'
       - '.github/workflows/txtpad-android.yml'
   push:
-    branches: [main]
+    branches: [utilities-android-phone-user]
     paths:
       - 'text-pad/**'
       - '.github/workflows/txtpad-android.yml'

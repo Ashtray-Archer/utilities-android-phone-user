@@ -6,7 +6,7 @@ on:
       - 'messages/**'
       - '.github/workflows/sms-search-contract.yml'
   push:
-    branches: [main]
+    branches: [utilities-android-phone-user]
     paths:
       - 'messages/**'
       - '.github/workflows/sms-search-contract.yml'
