@@ -127,11 +127,15 @@ jobs:
           name: math-keyboard-sample-apk
           path: downloaded-apk
 
+      - name: Enable KVM for the runner
+        run: sudo chown "$(id -u)" /dev/kvm
+
       - name: Install twice and type lambda
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 29
           arch: x86_64
+          disable-linux-hw-accel: false
           profile: pixel_2
           disable-animations: true
           script: sh math-keyboard-sample/ci/emulator-smoke.sh downloaded-apk/math-keyboard-sample.apk
