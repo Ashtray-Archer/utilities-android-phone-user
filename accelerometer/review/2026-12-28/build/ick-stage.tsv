@@ -1,0 +1,12 @@
+source	c61e448251744a2f40ad743ebef1a027bdcd2f9d
+gcc_reference	6294f1d9e7536e5ffcde09d1528c918d63abfef5
+abi	x86_64
+observed_target	x86_64-linux-gnu
+api	26
+fortify_source	2
+c_frontend	ick
+assembler	ndk
+linker	ndk
+glyph_and_bionic_compile_link	PASS
+strict_api25_rejection	PASS
+android_execution	NOT_RUN

@@ -1,0 +1,21 @@
+PASS compact S2 / unit-pure-quaternion direction codec
+PASS compact acceleration codec, retained screen path, and sevenths display
+screen_quantum=0.142857 m/s^2
+rejected_three_byte_Q0.7_candidate
+  samples=8660069
+  maximum_component_error=0.538368 m/s^2
+  rms_component_error=0.088690 m/s^2
+  maximum_acceleration_magnitude_error=0.250523 m/s^2
+  maximum_residual_magnitude_error=0.072168 m/s^2
+  worst_residual_direction=(-0.575418, 0.707984, -0.409454)
+  worst_residual_magnitude=36.732468 m/s^2
+production_four_byte_Q0.11_codec
+  samples=8660069
+  maximum_component_error=0.077181 m/s^2
+  rms_component_error=0.040913 m/s^2
+  maximum_acceleration_magnitude_error=0.078102 m/s^2
+  maximum_residual_magnitude_error=0.072168 m/s^2
+  worst_residual_direction=(-0.452480, 0.401710, 0.796173)
+  worst_residual_magnitude=36.735352 m/s^2
+PASS production error remains comfortably below one seventh
+PASS shared accelerometer snapshot semantics

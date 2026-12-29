@@ -1,0 +1,8 @@
+charcoal 540x1200 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=1705.7
+charcoal 720x1280 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=2479.6
+charcoal 1280x720 title_pixels_in_track=738,1705,0 changed=651,1647,0 bottom_non_bg=1256 z_bar_rows_clipped=18 cold_host_cpu_ms=5331.7
+charcoal 1200x540 title_pixels_in_track=212,0,0 changed=178,0,0 bottom_non_bg=164 z_bar_rows_clipped=36 cold_host_cpu_ms=5608.3
+charcoal 1080x2400 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=6599.1
+charcoal 2400x1080 title_pixels_in_track=2546,0,0 changed=2319,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=6221.9
+charcoal 1600x720 title_pixels_in_track=738,1705,0 changed=628,1584,0 bottom_non_bg=1576 z_bar_rows_clipped=18 cold_host_cpu_ms=7738.5
+charcoal 360x640 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=1836.4

@@ -1,0 +1,7 @@
+stage	frames	enabled	glyphs_cached	host_cpu_ms_per_frame
+init_window	1	0	27	1997.922
+first_focus	1	1	27	0.412
+flat_first	1	1	31	481.037
+mixed_first	1	1	35	408.151
+warm_alternating	200	1	35	1.503
+total_frames	204

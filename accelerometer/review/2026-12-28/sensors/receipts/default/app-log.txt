@@ -1,0 +1,5 @@
+log 6 [Accelerometer] could not enable the Android accelerometer
+log 6 [Accelerometer] could not set the Android accelerometer event rate
+log 6 [Accelerometer] could not read an Android accelerometer event
+log 6 [Accelerometer] could not enable the Android accelerometer
+log 5 [Accelerometer] residual magnitude exceeded compact range and was saturated

@@ -1,0 +1,8 @@
+default 540x1200 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=16.2
+default 720x1280 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=13.9
+default 1280x720 title_pixels_in_track=1563,2746,0 changed=1386,2678,0 bottom_non_bg=1256 z_bar_rows_clipped=18 cold_host_cpu_ms=24.5
+default 1200x540 title_pixels_in_track=226,0,0 changed=198,0,0 bottom_non_bg=265 z_bar_rows_clipped=36 cold_host_cpu_ms=22.9
+default 1080x2400 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=70.5
+default 2400x1080 title_pixels_in_track=3572,0,0 changed=3062,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=27.7
+default 1600x720 title_pixels_in_track=1563,2746,0 changed=1337,2479,0 bottom_non_bg=1576 z_bar_rows_clipped=18 cold_host_cpu_ms=23.5
+default 360x640 title_pixels_in_track=0,0,0 changed=0,0,0 bottom_non_bg=0 z_bar_rows_clipped=0 cold_host_cpu_ms=3.5

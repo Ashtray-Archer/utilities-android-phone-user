@@ -1,0 +1,38 @@
+record.index	0
+Android accelerometer reading
+android.timestamp_ns	123456789
+android.x_m_per_s2	1.25
+android.y_m_per_s2	-2.5
+android.z_m_per_s2	9
+
+Difference from balanced gravity
+balanced_gravity.x_m_per_s2	-5.77350283
+balanced_gravity.y_m_per_s2	-5.77350283
+balanced_gravity.z_m_per_s2	-5.77350283
+difference.x_m_per_s2	7.02350283
+difference.y_m_per_s2	3.27350283
+difference.z_m_per_s2	14.7735023
+difference.magnitude_m_per_s2	16.6823788
+
+Residual direction represented by compact state (unit pure quaternion)
+residual_direction.defined	true
+residual_direction.quaternion.real	0
+residual_direction.quaternion.i	0.421147436
+residual_direction.quaternion.j	0.195899591
+residual_direction.quaternion.k	0.88558352
+
+Compact geometric state
+compact.direction_bytes_hex	10b23e
+compact.magnitude_code	116
+compact.residual_magnitude_m_per_s2	16.7431583
+compact.encode_status	ok
+
+Reconstructed from compact state
+reconstructed.x_m_per_s2	1.27783537
+reconstructed.y_m_per_s2	-2.49352503
+reconstructed.z_m_per_s2	9.05396271
+
+What the screen shows
+screen.x_m_per_s2	+1 2/7
+screen.y_m_per_s2	-2 3/7
+screen.z_m_per_s2	+9
