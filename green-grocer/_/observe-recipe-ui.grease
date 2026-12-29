@@ -182,6 +182,9 @@ cmp "$output/saved.recipe" "$output/reopened.recipe"
 # The view hashes bind installed output to the checked projections. These
 # independent literals bind the projections to the fixture math and stock.
 var views = "$inputs/observer/assets/expected"
+# Returning from the hardware shelf keeps the last successful edit notice.
+rg -q -F '6:Stores0:' "$views/stores-home.view"
+rg -q -F '6:Stores21:Shopping list updated' "$views/shop-stores-after-hardware.view"
 proc shopping_values(name, total, rice) {
   rg -q -F "Sample total $total" "$views/$name.view"
   rg -q -F 'Indian grocery' "$views/$name.view"

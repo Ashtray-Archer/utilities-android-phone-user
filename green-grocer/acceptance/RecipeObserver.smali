@@ -707,7 +707,7 @@
     const-string v2, "shop-hardware-one"
     invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
     const/4 v0, 0
-    const-string v2, "stores-home"
+    const-string v2, "shop-stores-after-hardware"
     invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeObserver;->tap_and_expect(IILjava/lang/String;)V
     const/4 v0, 1
     invoke-direct {p0, v0, v1}, Lacceptance/RecipeObserver;->tap(II)V

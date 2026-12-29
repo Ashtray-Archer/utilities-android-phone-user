@@ -25,7 +25,8 @@ shopping_views =
   let home = storefront_start 1
       hardware_all = click ["shelf", "hardware", "All products"] (click ["shelf", "hardware", ""] home)
       hardware_one = click ["shop-add", "hardware", "0001"] hardware_all
-      indian_all = click ["shelf", "indian", "All products"] (click ["shelf", "indian", ""] (click ["stores"] hardware_one))
+      after_hardware = click ["stores"] hardware_one
+      indian_all = click ["shelf", "indian", "All products"] (click ["shelf", "indian", ""] after_hardware)
       indian_one = click ["shop-add", "indian", "0001"] indian_all
       indian_two = click ["shop-add", "indian", "0001"] indian_one
       departments = click ["shelf", "indian", "Departments"] indian_two
@@ -36,6 +37,7 @@ shopping_views =
       rice_only = click ["shop-less", "hardware", "0001"] rice_less
       reopened = click ["shop-list"] (click ["stores"] rice_only)
   in [("shop-hardware-all", hardware_all), ("shop-hardware-one", hardware_one),
+      ("shop-stores-after-hardware", after_hardware),
       ("shop-indian-all", indian_all), ("shop-indian-one", indian_one),
       ("shop-indian-two", indian_two), ("shop-departments", departments),
       ("shop-produce", produce), ("shop-mixed", mixed),
