@@ -24,6 +24,7 @@ typedef struct {
     bool frame;
     jobject surface, canvas, paint;
     jmethodID unlock, color, rectangle, text, paint_color, paint_size, measure;
+    jmethodID save, clip_rect, restore;
 } gg_canvas;
 
 bool gg_canvas_window_release(gg_canvas_window *window);
@@ -31,6 +32,8 @@ bool gg_canvas_begin(gg_canvas *canvas, gg_canvas_window *retained, ANativeActiv
                      ANativeWindow *window);
 void gg_canvas_end(gg_canvas *canvas);
 void gg_canvas_clear(gg_canvas *canvas, uint32_t color);
+bool gg_canvas_clip(gg_canvas *canvas, float x, float y, float width, float height);
+void gg_canvas_restore(gg_canvas *canvas);
 void gg_canvas_rect(gg_canvas *canvas, float x, float y, float width,
                     float height, uint32_t color);
 void gg_canvas_text(gg_canvas *canvas, const char *text, float x,

@@ -1,0 +1,117 @@
+module KrogerWire
+
+import KrogerTypes
+import RecipeStorage
+import Data.List
+import Data.Text
+
+%unbound_implicits off
+
+-- Requests leave through the same contract whether prepared on the
+-- phone or entered directly into the private client.
+export
+valid_store_id : Text → Bool
+valid_store_id value = length value ≟ 8 && all identifier (unpack value)
+  where
+    identifier : Char → Bool
+    identifier c = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+
+export
+valid_product_code : Text → Bool
+valid_product_code value = length value ≟ 13 && all (\c ⇒ c >= '0' && c <= '9') (unpack value)
+
+export
+valid_refresh : Text → List Text → Bool
+valid_refresh store products = valid_store_id store && not (null products) &&
+  length products <= 50 && all valid_product_code products && length (nub products) ≟ length products
+
+export
+valid_search_text : Text → Bool
+valid_search_text word = length word <= 80 && not (trim word ≟ "") &&
+  all (\c ⇒ ord c >= 32 && (ord c < 127 || ord c >= 160) &&
+       not (ord c ≟ 8232 || ord c ≟ 8233)) (unpack word)
+
+-- The product contract counts every space towards the eight-word limit.
+export
+valid_search_term : Text → Bool
+valid_search_term term = valid_search_text term && length (trim term) >= 3 &&
+  length (filter (≟ ' ') (unpack term)) < 8
+
+-- Lengths count Unicode characters, as in the native view protocol.
+export
+encode_locations : List KrogerLocation → Text
+encode_locations stores = encode_fields ("kroger-locations-v1" :: map describe stores)
+  where
+    describe : KrogerLocation → Text
+    describe store = encode_fields [store.location_id, store.store_name,
+      store.address_line, store.city, store.region, store.zip_code]
+
+export
+read_locations : Text → Either Text (List KrogerLocation)
+read_locations response = do
+  "kroger-locations-v1" :: rows ← decode_fields response | _ ⇒ Left "Invalid location response"
+  stores ← traverse read_store rows
+  let keys = map (\store ⇒ store.location_id) stores
+  if length keys ≟ length (nub keys) then Right stores else Left "Repeated location"
+  where
+    read_store : Text → Either Text KrogerLocation
+    read_store row = do
+      [key, name, address, city, region, zip] ← decode_fields row | _ ⇒ Left "Invalid store"
+      if key ≟ "" || name ≟ "" then Left "Missing store identity"
+        else Right (KrogerStore key name address city region zip)
+
+flag : Maybe Bool → Text
+flag Nothing = ""
+flag (Just True) = "yes"
+flag (Just False) = "no"
+
+read_flag : Text → Either Text (Maybe Bool)
+read_flag "" = Right Nothing
+read_flag "yes" = Right (Just True)
+read_flag "no" = Right (Just False)
+read_flag _ = Left "Invalid fulfillment"
+
+read_price : Text → Either Text (Maybe Number)
+read_price "" = Right Nothing
+read_price amount = map Just (decode_whole amount)
+
+export
+encode_offer : KrogerOffer → Text
+encode_offer offer = encode_fields
+  [offer.location_id, offer.product_id, offer.item_id, offer.upc,
+   offer.description, offer.size_label, offer.sold_by,
+   maybe "" show offer.regular_cents, maybe "" show offer.promo_cents,
+   offer.stock_level, flag offer.in_store, flag offer.pickup, flag offer.delivery,
+   offer.aisle, offer.shelf]
+
+export
+read_offer : Text → Either Text KrogerOffer
+read_offer row = do
+  [location, product, item, code, name, size, basis, regular, promo, stock,
+   carried, pickup, delivery, aisle, shelf] ← decode_fields row | _ ⇒ Left "Invalid offer"
+  price ← read_price regular
+  deal ← read_price promo
+  local ← read_flag carried
+  collect ← read_flag pickup
+  deliver ← read_flag delivery
+  if location ≟ "" || product ≟ "" || item ≟ "" || deal ≟ Just 0
+    then Left "Invalid product identity or promotion"
+    else Right (Offered location product item code name size basis price deal stock
+      local collect deliver aisle shelf)
+
+export
+encode_offers : List KrogerOffer → Text
+encode_offers offers = encode_fields ("kroger-offers-v1" :: map encode_offer offers)
+
+export
+offer_key : KrogerOffer → Text
+offer_key offer = encode_fields [offer.location_id, offer.product_id, offer.item_id]
+
+export
+read_offers : Text → Text → Either Text (List KrogerOffer)
+read_offers store response = do
+  "kroger-offers-v1" :: rows ← decode_fields response | _ ⇒ Left "Invalid product response"
+  products ← traverse read_offer rows
+  let keys = map offer_key products
+  if not (all (\offer ⇒ offer.location_id ≟ store) products) then Left "Different store"
+    else if length keys ≟ length (nub keys) then Right products else Left "Repeated product item"

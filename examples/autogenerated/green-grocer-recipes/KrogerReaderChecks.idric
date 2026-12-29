@@ -1,0 +1,262 @@
+module KrogerReaderChecks
+
+import KrogerVisit
+import KrogerJson
+import KrogerExchange
+import KrogerFixtures
+import RecipeText
+import RecipeShopping
+import RecipeStorage
+import RecipeSession
+import RecipeScreen
+import RecipeDraft
+import RecipeEditorSession
+import RecipeEditorScreen
+import RecipeEditor
+import Data.List
+import Data.Text
+import System
+import System.File
+
+%unbound_implicits off
+
+-- Drive the editor through visible controls, typed fields and the Android
+-- input snapshot. No test writes a Visit into a running phone session.
+tap : List Text → EditorSession → EditorSession
+tap fields = editor_action (encode_fields fields)
+
+available : List Text → EditorSession → Bool
+available fields = visible_editor_action (encode_fields fields)
+
+has : Text → EditorSession → Bool
+has phrase session = any (\row ⇒ isInfixOf phrase row.text) (editor_view session).rows
+
+enter : Text → EditorSession → EditorSession
+enter text session = snd (apply_field_command (input_target session) (commit_text text 1) session)
+
+lookup : Text → Text → EditorSession → EditorSession
+lookup mode text session = editor_done (enter text (tap ["kroger:type",mode] session))
+
+requested : EditorSession → Text
+requested session = case session.shopping.screen of
+  kroger_input _ request _ ⇒ request
+  _ ⇒ ""
+
+selected : EditorSession → Bool
+selected session = case decode_fields (input_snapshot session) of
+  Right ["green-grocer-input-v1", target, value, first, last, "-1", "-1"] ⇒
+    target ≟ input_target session && not (target ≟ "") && value ≟ requested session &&
+      first ≟ "0" && last ≟ show (utf16_units value)
+  _ ⇒ False
+
+round_trip : EditorSession → Bool
+round_trip session = case decode_editor (encode_editor session) of
+  Right restored ⇒ encode_editor restored ≟ encode_editor session &&
+    input_snapshot restored ≟ input_snapshot session
+  _ ⇒ False
+
+visit_in : EditorSession → Either Text Visit
+visit_in session = case session.shopping.screen of
+  kroger_visit encoded ⇒ read_visit encoded
+  _ ⇒ Left "No open visit"
+
+preview : EditorSession → Either Text Text
+preview session = visit_in session >>= preview_request session.shopping
+
+no_preview : EditorSession → Bool
+no_preview session = not (available ["kroger:preview"] session) && (case preview session of
+  Left _ ⇒ True
+  Right _ ⇒ False)
+
+reply : Text → Text → EditorSession → Text
+reply source projection session =
+  either (const "") id (reader_reply source (requested session) projection)
+
+accept : Text → EditorSession → EditorSession
+accept projection session = editor_done (enter (reply "demo" projection session) session)
+
+refused : Text → EditorSession → Bool
+refused pasted session =
+  let result = editor_done (enter pasted session)
+  in not (pasted ≟ "") && not (requested session ≟ "") &&
+    requested result ≟ requested session && no_preview result
+
+rice_key : Text
+rice_key = encode_fields ["01800605","0000000000123","0000012345678"]
+
+milk_key : Text
+milk_key = encode_fields ["01800605","0000000000210","0000023456782"]
+
+home : EditorSession
+home = RecipeApp (storefront_start 4) Nothing 0
+
+start : EditorSession
+start = lookup "zip" "48105" (tap ["kroger:reader"] home)
+
+at_store : EditorSession → EditorSession
+at_store = tap ["kroger:store","01800605"]
+
+add_rice : EditorSession → EditorSession
+add_rice session = tap ["kroger:more",rice_key] (tap ["kroger:more",rice_key] session)
+
+add_milk : EditorSession → EditorSession
+add_milk = tap ["kroger:more",milk_key]
+
+expected : Text
+expected = "{\"items\":[{\"upc\":\"0000023456782\",\"quantity\":1,\"modality\":\"PICKUP\"},{\"upc\":\"0000012345678\",\"quantity\":2,\"modality\":\"PICKUP\"}]}"
+
+batch : EditorSession → Bool
+batch session = preview session ≟ Right expected && available ["kroger:preview"] session &&
+  has "$6.75" session
+
+export
+kroger_reader_checks : List (Text, Bool)
+kroger_reader_checks =
+  let stores = either (const "") encode_locations (decode_locations sample_stores)
+      items = \body ⇒ either (const []) id (decode_offers "01800605" body)
+      rice = encode_offers (items sample_rice)
+      milk = items sample_milk_detail
+      detail = items sample_rice_detail
+      both = encode_offers (milk ++ detail)
+      raised = encode_offers (milk ++ map (\item ⇒ { regular_cents := Just 241 } item) detail)
+      entered = enter (reply "demo" stores start) start
+      places = editor_done entered
+      store = at_store places
+      request = lookup "term" "rice" store
+      retry = lookup "term" "rice" (editor_action "system:back" request)
+      shelf = accept rice retry
+      picked = add_rice shelf
+      search = lookup "term" "milk" picked
+      second = accept (encode_offers milk) search
+      basket = add_milk second
+      review = tap ["kroger:review"] basket
+      reviewed = accept both review
+      changed = accept raised review
+      adjusted = tap ["kroger:more",rice_key] reviewed
+      recheck = tap ["kroger:review"] adjusted
+      updates = accept both recheck
+      switched = tap ["kroger:store","00009999"] (accept stores (lookup "zip" "48105" basket))
+      shown = tap ["kroger:preview"] reviewed
+      closed = tap ["kroger:exit"] shown
+      raw = \body ⇒ encode_fields ["GG1", "demo", requested review, body]
+  in [("reader ZIP request is selected and contains only the entered ZIP",
+        selected start && reader_fields (requested start) ≟ Right ["stores","48105"] &&
+        visible_editor_action "platform:copy-reader-request" start &&
+        visible_editor_action "platform:paste-recipe-field" start && not (available ["kroger:find"] start)),
+      ("pasting the reply replaces the entire request and keeps it out of the rendered text",
+        map contents (current_field entered) ≟ Just (reply "demo" stores start) &&
+        not (has (reply "demo" stores start) entered) && available ["kroger:find"] entered &&
+        not (visible_editor_action "platform:copy-reader-request" entered) &&
+        selected (tap ["kroger:reset"] entered)),
+      ("copying the terminal newline is safe, but pasting two replies at once is refused",
+        let line = reply "demo" stores start
+        in not (line ≟ "") && encode_editor entered ≟ encode_editor (enter (line ++ "\r\n") start) &&
+          not (fst (apply_field_command (input_target start) (commit_text (line ++ "\n" ++ line) 1) start))),
+      ("oversized clipboard text cannot replace the selected command",
+        let huge = pack (replicate 16385 'x')
+            (ok, result) = apply_field_command (input_target start) (commit_text huge 1) start
+        in not ok && selected result && requested result ≟ requested start),
+      ("store selection does not populate the shelf with sample prices",
+        available ["kroger:store","01800605"] places && has "2641 Plymouth Rd" places &&
+        not (available ["kroger:more",rice_key] store) && not (has "$2.40" store)),
+      ("only stores in the reply are selectable",
+        let single = either (const "") (encode_locations . take 1) (decode_locations sample_stores)
+            one = accept single start
+        in available ["kroger:store","01800605"] one &&
+          not (available ["kroger:store","00009999"] one)),
+      ("cancel and resubmit retire the old request and input connection",
+        selected retry && not (requested request ≟ requested retry) &&
+        not (fst (apply_field_command (input_target request) (commit_text "late" 1) retry)) &&
+        refused (reply "demo" rice request) retry),
+      ("a reader visit rejects a different source even with the correct ticket",
+        all (\source ⇒ refused (reply source rice retry) retry) ["production","certification","fixture"]),
+      ("the first ZIP response fixes the source even if the next ZIP is identical",
+        let change = lookup "zip" "48105" store
+        in refused (reply "fixture" stores change) change &&
+          available ["kroger:store","01800605"] (accept stores change)),
+      ("the chosen store and full search term survive a Unicode request",
+        let cafe = lookup "term" "café & 🍚" store
+        in selected cafe && round_trip cafe &&
+          reader_fields (requested cafe) ≟ Right ["search","01800605","café & 🍚"]),
+      ("a malformed or foreign-store response cannot populate the shelf",
+        let other = either (const "") encode_offers (decode_offers "00009999" sample_alternate)
+        in refused "not a reply" retry &&
+          refused (encode_fields ["GG1","demo",requested retry,other]) retry),
+      ("the next search keeps chosen packs but drops the old page",
+        has "$2.40" shelf && has "$1.95" second && not (has "$2.40" second) &&
+        no_preview basket),
+      ("review sends only the active store and two distinct product IDs",
+        selected review && reader_fields (requested review) ≟
+          Right ["refresh","01800605","0000000000210","0000000000123"]),
+      ("unrelated or partial detail rows and mixed sources cannot validate review",
+        refused (raw (encode_offers milk)) review && refused (raw rice) review &&
+        refused (reply "production" both review) review),
+      ("a matching response enables both selected item UPCs and the exact subtotal",
+        batch reviewed && preview shown ≟ Right expected && batch (editor_back shown)),
+      ("one cent more on the off-page product invalidates the whole basket",
+        case visit_in changed of
+          Right visit ⇒ no_preview changed && not (has "$6.75" changed) &&
+            (case pick_for rice_key visit of
+               Just original ⇒ original.quoted.regular_cents ≟ Just 240 &&
+                 map regular_cents (current_offer original visit) ≟ Just (Just 241)
+               Nothing ⇒ False)
+          _ ⇒ False),
+      ("quantity changes require a fresh detail reply and refuse the previous one",
+        no_preview adjusted && available ["kroger:review"] adjusted &&
+        refused (reply "demo" both review) recheck && has "$9.15" updates &&
+        available ["kroger:preview"] updates),
+      ("a store switch forgets every quote and selection but keeps the reader source",
+        case visit_in switched of
+          Right visit ⇒ visit.store.location_id ≟ "00009999" && visit.reader_source ≟ "demo" &&
+            null visit.picks && null visit.offers && null visit.off_page && no_preview switched
+          _ ⇒ False),
+      ("editor encoding preserves requests, pasted replies, offers and checked selections",
+        all round_trip [start,entered,places,store,retry,picked,search,basket,review,reviewed,shown]),
+      ("exit restores the shopper's state without the temporary Kroger selections",
+        encode_session closed.shopping ≟ encode_session home.shopping &&
+        available ["kroger:reader"] closed && input_target closed ≟ "" &&
+        refused (reply "demo" stores start) (lookup "zip" "48105" (tap ["kroger:reader"] closed)))]
+
+-- Host-only duplex check. Send just the four commands selected by the
+-- editor to a separate phone demo process. Never print returned catalog
+-- data. The same commit and Done events handle each real line of input.
+failed : {a : Type} → Text → IO a
+failed reason = do
+  _ ← fPutStrLn stderr ("FAIL reader exchange " ++ reason)
+  exitFailure
+
+exchange : EditorSession → IO EditorSession
+exchange session = do
+  if selected session && round_trip session then pure () else failed "request field"
+  putStrLn (requested session)
+  fflush stdout
+  line ← getLine
+  let entered = enter line session
+      result = editor_done entered
+  Right visit ← pure (visit_in result) | Left _ ⇒ failed "reply refused"
+  if visit.reader_source ≟ "demo" && round_trip entered && round_trip result
+    then pure result else failed "demo source or editor transport"
+
+check_exchange : IO ()
+check_exchange = do
+  places ← exchange start
+  rice ← exchange (lookup "term" "rice" (at_store places))
+  milk ← exchange (lookup "term" "milk" (add_rice rice))
+  reviewed ← exchange (tap ["kroger:review"] (add_milk milk))
+  if batch reviewed && preview (tap ["kroger:preview"] reviewed) ≟ Right expected
+    then do
+      _ ← fPutStrLn stderr "PASS reader exchange 4 replies, 2 UPCs, 3 packs, $6.75"
+      pure ()
+    else failed "basket"
+
+main : IO ()
+main = do
+  args ← getArgs
+  case drop 1 args of
+    ["--exchange"] ⇒ check_exchange
+    [] ⇒ do
+      observed ← traverse (\(name, passed) ⇒ do
+        putStrLn ((if passed then "PASS " else "FAIL ") ++ name)
+        pure passed) kroger_reader_checks
+      if all id observed then putStrLn ("kroger_reader_checks " ++ show (length observed)) else exitFailure
+    _ ⇒ failed "unexpected argument"

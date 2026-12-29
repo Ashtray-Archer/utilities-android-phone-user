@@ -1,6 +1,12 @@
 # Green Grocer
 
-The native Android app opens at Stores. Choose Carpenter Bros. Hardware or the
+The native Android app opens at Stores. **Kroger · Sample shelf** uses
+simulated products and prices at Plymouth Nixon. **Kroger · Reader** lets
+you [exchange requests with a private catalog reader](kroger/README.md#use-the-reader)
+and check selected packs before pickup preview. Evergreen opens the
+restaurant's own Plymouth Road menu in a browser.
+
+Choose Carpenter Bros. Hardware or the
 sample Indian grocery, browse a department, and add packs to one local shopping
 list grouped by merchant. The front display uses the device month, stocked
 items, optional sample purchase history and any remaining selected recipe
@@ -9,14 +15,17 @@ ingredients. [Catalog data and sources](storefront/README.md) describe the
 
 Open Recipes to create or import a recipe, adjust servings and deduct pantry
 stock. Recipes retain their sources and save as strict UTF-8 files with atomic
-replacement. The sample shopping list lasts for the app process.
+replacement. Shopping-list edits also save atomically and the current trip
+reopens after the app process ends. A changed pack or price keeps its previous
+values until the shopper accepts the new details. Missing products stay on the
+list until the shopper removes them.
 
 Idriç owns all recipe and shopping decisions. C renders model-supplied text,
-handles touch geometry, and transports bytes; the recipe candidate does not
+handles touch geometry, and transports bytes. The recipe candidate does not
 link the old C cart model. See [recipe-android.md](recipe-android.md) for the
 native boundary, build helpers, test scopes and current review. The stable
 package and existing public test signer are retained; recipe candidates use
-version code 2. Host, ART, installed-emulator and physical-device evidence are
+version code 3. Host, ART, installed-emulator and physical-device evidence are
 separate gates.
 
 New recipe and Edit recipe open an isolated draft with ingredients, exact
@@ -27,8 +36,8 @@ asks before discarding changes. Saved recipes change only after durable save.
 The store catalogs and prices are offline fixtures. Recipe review still requires resolved product matches.
 [recipe-idric.md](recipe-idric.md) describes the wider exact planner;
 [recipe-files.md](recipe-files.md) describes its storage adapter. The model has
-52 host cases, the recipe codec has 24, and the native screen/session layer has
-32, and the editor adds 37, with independent source-mutation controls and separate Android checks.
+52 host cases, the recipe codec has 24, and the screen/session and editor
+suites have 37 each, with independent source mutations and Android checks.
 
 ## Historical C cart specimen
 

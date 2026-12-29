@@ -41,11 +41,22 @@ for mutation in sources rational trailing {
   transfer "$input/storage-mutant-$mutation/checks.dex" "storage-mutant-$mutation"
 }
 proc execute(name, classpath, class) {
+  # Short-lived Idric.Generated mutants return through System.exit(1). On
+  # API 29 ART can crash in its JIT debug-info thread during that exit.
+  # Its app_process adds the system JIT option. Launch those mutants
+  # directly so the interpreter receives one consistent VM configuration.
+  var launcher = "CLASSPATH=$classpath app_process /system/bin $class"
+  var mode = 'default'
+  if (expected_api === '29' and class === 'Idric.Generated' and
+      (name.startsWith('mutant-') or name.startsWith('storage-mutant-'))) {
+    setvar launcher = "dalvikvm64 -Xint -cp $classpath $class"
+    setvar mode = 'interpreter'
+  }
+  printf '%s\n' "$mode" > "$output/$name.vm-mode"
   printf 'stage\t%s\n' "$name" > "$output/stage.tsv"
   "$adb" -s "$serial" logcat -c
   try {
-    timeout 120 "$adb" -s "$serial" shell -T \
-      "CLASSPATH=$classpath app_process /system/bin $class" \
+    timeout 120 "$adb" -s "$serial" shell -T "$launcher" \
       > "$output/$name.stdout" 2> "$output/$name.stderr"
   }
   var status = _error.code

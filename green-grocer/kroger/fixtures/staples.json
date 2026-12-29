@@ -1,0 +1,9 @@
+{"data":[
+  {"productId":"0000000000210","upc":"0000000000210","description":"Sample whole milk",
+    "aisleLocations":[{"number":"14","shelfNumber":"4"}],
+    "items":[{"itemId":"0000023456782","size":"1 L","soldBy":"UNIT","price":{"regular":1.95},"inventory":{"stockLevel":"HIGH"},"fulfillment":{"instore":true,"curbside":true,"delivery":true}}]},
+  {"productId":"0000000000220","upc":"0000000000220","description":"Sample eggs",
+    "items":[{"itemId":"0000023456783","size":"12 ct","soldBy":"UNIT","price":{"regular":3.39},"inventory":{"stockLevel":"TEMPORARILY_OUT_OF_STOCK"},"fulfillment":{"instore":true,"curbside":true}}]},
+  {"productId":"0000000000230","upc":"0000000000230","description":"Sample apples",
+    "items":[{"itemId":"0000023456784","size":"1 lb","soldBy":"WEIGHT","price":{"regular":1.79},"inventory":{"stockLevel":"HIGH"},"fulfillment":{"instore":true,"curbside":true}}]}
+]}

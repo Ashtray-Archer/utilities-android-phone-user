@@ -92,6 +92,9 @@ bool gg_canvas_begin(gg_canvas *canvas, gg_canvas_window *retained, ANativeActiv
     METHOD(canvas->unlock, surface, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V");
     METHOD(constructor, paint, "<init>", "(I)V");
     METHOD(canvas->color, graphics, "drawColor", "(I)V");
+    METHOD(canvas->save, graphics, "save", "()I");
+    METHOD(canvas->clip_rect, graphics, "clipRect", "(FFFF)Z");
+    METHOD(canvas->restore, graphics, "restore", "()V");
     METHOD(canvas->rectangle, graphics, "drawRect", "(FFFFLandroid/graphics/Paint;)V");
     METHOD(canvas->text, graphics, "drawText", "(Ljava/lang/String;FFLandroid/graphics/Paint;)V");
     METHOD(canvas->paint_color, paint, "setColor", "(I)V");
@@ -115,6 +118,22 @@ static void paint(gg_canvas *canvas, float size, uint32_t color) {
 
 void gg_canvas_clear(gg_canvas *canvas, uint32_t color) {
     (*canvas->env)->CallVoidMethod(canvas->env, canvas->canvas, canvas->color, (jint)color);
+}
+
+bool gg_canvas_clip(gg_canvas *canvas, float x, float y, float width, float height) {
+    JNIEnv *env = canvas->env;
+    (void)(*env)->CallIntMethod(env, canvas->canvas, canvas->save);
+    if (exception(canvas)) return false;
+    jboolean visible = (*env)->CallBooleanMethod(env, canvas->canvas, canvas->clip_rect,
+                                                x, y, x + width, y + height);
+    if (!exception(canvas) && visible == JNI_TRUE) return true;
+    gg_canvas_restore(canvas);
+    return false;
+}
+
+void gg_canvas_restore(gg_canvas *canvas) {
+    (*canvas->env)->CallVoidMethod(canvas->env, canvas->canvas, canvas->restore);
+    (void)exception(canvas);
 }
 
 void gg_canvas_rect(gg_canvas *canvas, float x, float y, float width,

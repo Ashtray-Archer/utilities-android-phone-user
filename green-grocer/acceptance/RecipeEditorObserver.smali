@@ -2,6 +2,7 @@
 .super Lacceptance/RecipeObserver;
 .field private blocked:Ljava/io/File;
 .field private held:Ljava/io/File;
+.field private kroger:Z
 
 .method public constructor <init>()V
     .registers 1
@@ -186,12 +187,72 @@
     throw v0
 .end method
 
+.method public onCreate(Landroid/os/Bundle;)V
+    .locals 2
+    if-eqz p1, :launch
+    const-string v0, "trip"
+    invoke-virtual {p1, v0}, Landroid/os/Bundle;->getString(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    const-string v1, "kroger"
+    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    iput-boolean v0, p0, Lacceptance/RecipeEditorObserver;->kroger:Z
+  :launch
+    invoke-super {p0, p1}, Lacceptance/RecipeObserver;->onCreate(Landroid/os/Bundle;)V
+    return-void
+.end method
+
+# The test starts cold with no selected recipe. Use native control bounds,
+# the real system keyboard and a fresh view assertion at every stage.
+.method private kroger_trip()V
+    .locals 3
+    const/4 v0, 3
+    const/4 v1, 0
+    const-string v2, "kroger-open"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const/4 v0, 0
+    const-string v2, "kroger-term"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const-string v0, "kroger-query"
+    const-string v1, "commit"
+    const-string v2, "rice"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->write(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+    const-string v2, "kroger-typed"
+    invoke-virtual {p0, v2}, Lacceptance/RecipeObserver;->editor_expect(Ljava/lang/String;)V
+    const/4 v0, 0
+    const/4 v1, 0
+    const-string v2, "kroger-results"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const/4 v0, 2
+    const-string v2, "kroger-picked"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const/4 v0, 0
+    const/4 v1, 2
+    const-string v2, "kroger-review"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const/4 v0, 3
+    const/4 v1, 0
+    const-string v2, "kroger-preview"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const/4 v0, 0
+    const/4 v1, 1
+    const-string v2, "kroger-exit"
+    invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    return-void
+.end method
+
 .method public onStart()V
     .registers 12
   :start
     invoke-virtual {p0}, Lacceptance/RecipeObserver;->editor_launch()V
     const-string v0, "stores-home"
     invoke-virtual {p0, v0}, Lacceptance/RecipeObserver;->editor_expect(Ljava/lang/String;)V
+    iget-boolean v0, p0, Lacceptance/RecipeEditorObserver;->kroger:Z
+    if-eqz v0, :recipes
+    invoke-direct {p0}, Lacceptance/RecipeEditorObserver;->kroger_trip()V
+    const-string v2, "PASS installed Kroger sample search, pack review, preview and exit\n"
+    goto/16 :passed
+  :recipes
     const/4 v0, 2
     const/4 v1, 1
     invoke-virtual {p0, v0, v1}, Lacceptance/RecipeObserver;->editor_tap(II)V
@@ -443,10 +504,11 @@
     const/4 v0, 0
     const-string v2, "edit-scaled"
     invoke-direct {p0, v0, v1, v2}, Lacceptance/RecipeEditorObserver;->tap(IILjava/lang/String;)V
+    const-string v2, "PASS installed recipe creation, system IME composition, Unicode/NUL, selection, clipboard, validation, failed save, edit and exact planning\n"
+  :passed
     new-instance v0, Landroid/os/Bundle;
     invoke-direct {v0}, Landroid/os/Bundle;-><init>()V
     const-string v1, "stream"
-    const-string v2, "PASS installed recipe creation, system IME composition, Unicode/NUL, selection, clipboard, validation, failed save, edit and exact planning\n"
     invoke-virtual {v0, v1, v2}, Landroid/os/Bundle;->putString(Ljava/lang/String;Ljava/lang/String;)V
     const/4 v1, -1
     invoke-virtual {p0, v1, v0}, Landroid/app/Instrumentation;->finish(ILandroid/os/Bundle;)V

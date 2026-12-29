@@ -1,0 +1,47 @@
+#!/usr/bin/env grease
+# Exercise the phone model and terminal client as separate processes.
+set -eu -o pipefail
+if (len(ARGV) !== 3) {
+  echo 'usage: grease check-phone.grease ABS_CHECK_KROGER_OUTPUT ABS_READER_BUILD ABS_FRESH_OUTPUT' >&2
+  exit 2
+}
+for path in (ARGV) { if (path[0] !== '/') { echo 'FAIL absolute paths required' >&2; exit 2 } }
+var editor = ARGV[0]
+var host = ARGV[1]
+var output = ARGV[2]
+var phone = "$editor/KrogerReaderChecks"
+test ! -e "$output"
+mkdir "$output"
+cd "$editor/source"
+sha256sum --quiet -c "$editor/inputs.sha256"
+sha256sum --quiet -c "$host/inputs.sha256"
+sha256sum --quiet -c "$host/programs.sha256"
+for module in RecipeShopping RecipeStorage KrogerJson KrogerTypes KrogerWire KrogerVisit KrogerExchange KrogerFixtures {
+  cmp "$editor/source/$module.idric" "$host/source/$module.idric"
+}
+mkfifo "$output/inbox"
+timeout 30 "$phone" --exchange < "$output/inbox" 2> "$output/result" |
+  tee "$output/requests" | timeout 30 "$host/kroger-read" phone demo 2> "$output/errors" |
+  tee "$output/replies" > "$output/inbox"
+rm "$output/inbox"
+test ! -s "$output/errors"
+grep -Fx 'PASS reader exchange 4 replies, 2 UPCs, 3 packs, $6.75' "$output/result"
+test "$(wc -l < "$output/replies")" = 4
+printf '%s\n' 'GG1 2 stores 48105' 'GG1 4 search 01800605 rice' 'GG1 9 search 01800605 milk' \
+  'GG1 13 refresh 01800605 0000000000210 0000000000123' | cmp - "$output/requests"
+proc reject(name, change, reason) {
+  sed "$change" "$output/replies" > "$output/$name.input"
+  if cmp -s "$output/replies" "$output/$name.input" { echo 'FAIL unchanged reply' >&2; exit 1 }
+  try {
+    timeout 15 "$phone" --exchange < "$output/$name.input" > "$output/$name.requests" 2> "$output/$name.result"
+  }
+  test "$[_error.code]" = 1
+  cmp "$output/requests" "$output/$name.requests"
+  grep -Fqx "FAIL reader exchange $reason" "$output/$name.result"
+  printf 'PASS rejected %s\n' "$name"
+}
+reject rice-price '4s/3:2400:/3:2410:/' basket
+reject milk-price '4s/3:1950:/3:1960:/' basket
+reject old-ticket '4s/GG1 13 /GG1 12 /' 'reply refused'
+reject source '4s/4:demo/7:fixture/' 'reply refused'
+reject store '4s/8:01800605/8:00009999/' 'reply refused'

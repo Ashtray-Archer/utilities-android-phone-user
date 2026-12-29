@@ -4,7 +4,10 @@ import RecipeShopping
 import RecipeStorage
 import RecipeSession
 import RecipeText
+import TextSelectionCodec
+import KrogerInput
 import RecipeDraft
+import ShoppingTrip
 import Data.List
 import Data.Text
 
@@ -33,28 +36,6 @@ decode_field text = do
     ["link", index] ⇒ map source_link_field (decode_whole index)
     ["note", index] ⇒ map source_note_field (decode_whole index)
     _ ⇒ Left "Invalid recipe field"
-
-encode_selection : TextSelection → Text
-encode_selection selected = encode_fields
-  [show selected.anchor_unit, show selected.caret_unit,
-   case selected.composing of
-     Nothing ⇒ encode_fields []
-     Just span ⇒ encode_fields [show span.first_unit, show span.after_unit]]
-
-decode_selection : Text → Either Text TextSelection
-decode_selection text = do
-  [first, last, composition] ← decode_fields text | _ ⇒ Left "Invalid text selection"
-  anchor ← decode_whole first
-  caret ← decode_whole last
-  fields ← decode_fields composition
-  span ← case fields of
-    [] ⇒ Right Nothing
-    [left, right] ⇒ do
-      start ← decode_whole left
-      end ← decode_whole right
-      Right (Just (Between start end))
-    _ ⇒ Left "Invalid composing region"
-  Right (SelectedText anchor caret span)
 
 encode_page : editor_page → Text
 encode_page (draft_overview page) = encode_fields ["overview", show page]
@@ -176,7 +157,16 @@ decode_editor text = do
     [value] ⇒ map Just (decode_draft value)
     _ ⇒ Left "Invalid optional recipe draft"
   generation ← decode_whole serial
-  Right (RecipeApp state draft generation)
+  let session = RecipeApp state draft generation
+  case state.screen of
+    kroger_input _ mode query ⇒ case draft of
+      Just _ ⇒ Left "Recipe editing and search cannot share a keyboard"
+      Nothing ⇒ if mode ≟ "zip" || mode ≟ "term" || reply_mode mode
+        then do
+          _ ← read_input mode query
+          Right session
+        else Left "Invalid search mode"
+    _ ⇒ Right session
 
 export
 input_target : EditorSession → Text
@@ -184,24 +174,33 @@ input_target session = case session.draft of
   Just draft ⇒ case draft.page of
     typing_field field _ ⇒ encode_fields [draft.identity, field_key field, show session.input_serial]
     _ ⇒ ""
-  Nothing ⇒ ""
+  Nothing ⇒ case session.shopping.screen of
+    kroger_input _ mode _ ⇒ encode_fields ["kroger", "query", mode, show session.input_serial]
+    _ ⇒ ""
 
 export
 current_field : EditorSession → Maybe FieldText
-current_field session = do
-  draft ← session.draft
-  case draft.page of
+current_field session = case session.draft of
+  Just draft ⇒ case draft.page of
     typing_field field selected ⇒ do
       text ← field_text field draft
       Just (EditingText text selected)
     _ ⇒ Nothing
+  Nothing ⇒ case session.shopping.screen of
+    kroger_input _ mode query ⇒ case read_input mode query of
+      Right editing ⇒ Just editing
+      Left _ ⇒ Nothing
+    _ ⇒ Nothing
 
--- File effects run off the Android UI thread. Only pure keyboard edits may
--- arrive meanwhile. Preserve that draft when an import finishes late.
+-- The native effect mutex serializes disk changes. Preserve a committed trip
+-- while merging any concurrent pure keyboard edit into the latest session.
 export
 merge_file_effect : EditorSession → EditorSession → EditorSession → EditorSession
 merge_file_effect before latest result =
   if encode_editor latest ≟ encode_editor before then result
+  else if not (encode_trip before.shopping.picked_packs ≟ encode_trip result.shopping.picked_packs)
+    then { shopping.picked_packs := result.shopping.picked_packs,
+      shopping.notice := result.shopping.notice } latest
   else if encode_session latest.shopping ≟ encode_session before.shopping &&
       map encode_draft result.draft ≟ map encode_draft before.draft
     then { draft := latest.draft, input_serial := latest.input_serial } result

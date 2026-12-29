@@ -1,0 +1,112 @@
+module KrogerTripCheck
+
+import Data.List
+import Data.Text
+import KrogerVisit
+import RecipeShopping
+import System
+import System.File
+
+%unbound_implicits off
+
+-- The client and observer have already exited. Feed their actual bytes
+-- through the app's consumer. No mock decoder or fixture catalog is imported.
+rice_plan : ShoppingState
+rice_plan =
+  let rice = IngredientNamed "rice"
+      meal : Text → Number → Recipe
+      meal = \name, grams_needed ⇒ SavedRecipe name name (Serves 0)
+        [Needs rice "Rice" (measure grams (whole grams_needed)) "" []] []
+  in foldl (flip transition) begin_shopping
+    [save_recipe (meal "Soup" 200), save_recipe (meal "Curry" 400),
+     select_recipe (Cook "Soup" (Serves 0)), select_recipe (Cook "Curry" (Serves 0)),
+     set_pantry [HaveAtHome rice (measure grams (whole 100))]]
+
+expect : Text → Bool → Either Text ()
+expect _ True = Right ()
+expect reason False = Left reason
+
+refused : {a : Type} → Either Text a → Bool
+refused (Left _) = True
+refused _ = False
+
+check_trip : Text → Text → Text → Text → Text → Text → Either Text ()
+check_trip locations search detail alternate milk batch = do
+  [plymouth, other] ← read_locations locations | _ ⇒ Left "Expected two stores"
+  expect "Store identity" (plymouth.location_id ≟ "01800605" && other.location_id ≟ "00009999")
+  let pending = request_products "rice" (new_visit plymouth)
+  found ← receive_products pending.revision search pending
+  [pack, second, third] ← pure found.offers | _ ⇒ Left "Expected three variants"
+  expect "Multi-item identity and absent local price"
+    (second.product_id ≟ third.product_id && not (second.item_id ≟ third.item_id) &&
+     second.promo_cents ≟ Just 489 && third.regular_cents ≟ Nothing && not (eligible third))
+  expect "Leading zeros and shelf" (pack.product_id ≟ "0000000000123" && pack.item_id ≟ "0000012345678" &&
+    pack.upc ≟ "0000000000123" && pack.aisle ≟ "07" && pack.shelf ≟ "3")
+  Just size ← pure (pack_measure pack) | _ ⇒ Left "Unknown pack size"
+  expect "Physical pack size" (same_dimension size.dimension mass && equal_amount size.base_amount (whole 300))
+  let chosen = choose pack 0 "rice" found
+      refresh = request_details chosen
+  expect "No preview while waiting for detail" (refused (preview_request rice_plan refresh))
+  fresh ← receive_details refresh.revision detail refresh
+  checked ← read_visit (encode_visit fresh)
+  lines ← planned rice_plan checked
+  [ready need item] ← pure lines | _ ⇒ Left "Expected one resolved recipe match"
+  expect "Combined recipe requirement and pantry deduction"
+    (equal_amount need.demand.required_amount (whole 600) &&
+     equal_amount need.owned_amount (whole 100) && equal_amount need.remaining_amount (whole 500))
+  expect "Pack count, surplus and regular subtotal"
+    (item.packages ≟ 2 && equal_amount item.surplus_amount (whole 100) &&
+     item.line_cents ≟ 480 && regular_total lines checked ≟ Just 480)
+  preview ← preview_request rice_plan checked
+  expect "Exact pickup preview"
+    (preview ≟ "{\"items\":[{\"upc\":\"0000012345678\",\"quantity\":2,\"modality\":\"PICKUP\"}]}")
+  [current] ← read_offers plymouth.location_id detail | _ ⇒ Left "Expected a single detail offer"
+  let invalidated = \replacement ⇒ do
+        updated ← receive_details refresh.revision (encode_offers [replacement]) refresh
+        expect "A changed offer inherited approval" (refused (preview_request rice_plan updated))
+  invalidated ({ regular_cents := Just 241 } current)
+  invalidated ({ upc := "000012345679" } current)
+  invalidated ({ size_label := "250 g" } current)
+  invalidated ({ stock_level := "TEMPORARILY_OUT_OF_STOCK" } current)
+  let search_milk = request_products "milk" checked
+  results ← receive_products search_milk.revision milk search_milk
+  [bottle, _, _] ← pure results.offers | _ ⇒ Left "Expected the staples page"
+  let shopping = choose bottle 1 "" results
+      review = request_details shopping
+  expect "Search is not a completed review"
+    (refused (preview_request rice_plan results) && refused (preview_request rice_plan shopping))
+  expect "Review requests only the current store and distinct product IDs"
+    (detail_command review ≟ Right "refresh\t01800605\t0000000000210\t0000000000123")
+  expect "Partial or stale review accepted"
+    (refused (receive_details review.revision detail review) &&
+     refused (receive_details refresh.revision batch review))
+  together ← receive_details review.revision batch review
+  combined ← planned rice_plan together
+  expect "Two products from separate searches"
+    (regular_total combined together ≟ Just 675 && length together.off_page ≟ 1 &&
+     preview_request rice_plan together ≟ Right
+       "{\"items\":[{\"upc\":\"0000023456782\",\"quantity\":1,\"modality\":\"PICKUP\"},{\"upc\":\"0000012345678\",\"quantity\":2,\"modality\":\"PICKUP\"}]}")
+  let away = request_products "rice" (switch_store other review)
+  expect "Switch retained the old trip" (null away.offers && null away.picks)
+  expect "A stale revision or another store's data was accepted"
+    (refused (receive_details review.revision batch away) &&
+     refused (receive_products away.revision detail away))
+  local ← receive_products away.revision alternate away
+  [same_rice] ← pure local.offers | _ ⇒ Left "Expected an offer from the second store"
+  expect "Same UPC at a different price and location"
+    (same_rice.upc ≟ pack.upc && same_rice.regular_cents ≟ Just 279 &&
+     same_rice.aisle ≟ "11" && same_rice.shelf ≟ "1" && refused (preview_request rice_plan local))
+
+covering
+main : IO ()
+main = do
+  [_, directory] ← getArgs | _ ⇒ die "FAIL expected the synthetic evidence directory"
+  Right stores ← readFile (directory ++ "/stores.out") | _ ⇒ die "FAIL stores output"
+  Right rice ← readFile (directory ++ "/rice.out") | _ ⇒ die "FAIL search output"
+  Right detail ← readFile (directory ++ "/detail.out") | _ ⇒ die "FAIL detail output"
+  Right alternate ← readFile (directory ++ "/alternate.out") | _ ⇒ die "FAIL alternate output"
+  Right milk ← readFile (directory ++ "/milk.out") | _ ⇒ die "FAIL milk search output"
+  Right batch ← readFile (directory ++ "/batch.out") | _ ⇒ die "FAIL detail batch output"
+  case check_trip stores rice detail alternate milk batch of
+    Left problem ⇒ die ("FAIL " ++ problem)
+    Right () ⇒ putStrLn "PASS ICU to Green Grocer | 500 g rice | 2 packs | 100 g surplus | 480 cents | with milk 675 cents | pickup preview"

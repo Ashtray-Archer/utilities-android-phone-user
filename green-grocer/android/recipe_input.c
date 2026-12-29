@@ -347,12 +347,23 @@ static bool clipboard_write(JNIEnv *env, jobject activity, jstring text) {
     jmethodID set = (*env)->GetMethodID(env, manager_type, "setPrimaryClip", "(Landroid/content/ClipData;)V");
     if (exception(env) || service == NULL || make == NULL || set == NULL) return false;
     jstring name = (*env)->NewStringUTF(env, "clipboard");
-    jstring label = (*env)->NewStringUTF(env, "Recipe text");
+    jstring label = (*env)->NewStringUTF(env, "Green Grocer");
     jobject manager = name == NULL ? NULL : (*env)->CallObjectMethod(env, activity, service, name);
     jobject clip = label == NULL ? NULL : (*env)->CallStaticObjectMethod(env, clip_type, make, label, text);
     if (exception(env) || manager == NULL || clip == NULL) return false;
     (*env)->CallVoidMethod(env, manager, set, clip);
     return !exception(env);
+}
+
+/* Only copy the immutable text of the row the user actually pressed.
+ * A keyboard update may already have replaced the active field. */
+bool gg_recipe_input_copy(JNIEnv *env, jobject activity, const gg_text *displayed) {
+    if (displayed->length == 0 || displayed->length > INT32_MAX) return false;
+    if ((*env)->PushLocalFrame(env, 24) != JNI_OK) return false;
+    jstring text = (*env)->NewString(env, displayed->characters, (jsize)displayed->length);
+    bool copied = !exception(env) && text != NULL && clipboard_write(env, activity, text);
+    (*env)->PopLocalFrame(env, NULL);
+    return copied;
 }
 
 static bool context_action(JNIEnv *env, jobject receiver, jint action) {

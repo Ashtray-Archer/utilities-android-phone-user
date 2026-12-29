@@ -1,0 +1,82 @@
+module KrogerInputChecks
+
+import KrogerInput
+import RecipeText
+import RecipeShopping
+import RecipeStorage
+import RecipeScreen
+import RecipeDraft
+import RecipeEditorSession
+import RecipeEditorScreen
+import RecipeEditor
+import Data.List
+import Data.Text
+import System
+
+%unbound_implicits off
+
+tap : List Text → EditorSession → EditorSession
+tap fields = editor_action (encode_fields fields)
+
+type_query : text_command → EditorSession → EditorSession
+type_query command session = snd (apply_field_command (input_target session) command session)
+
+text_is : Text → EditorSession → Bool
+text_is expected session = map contents (current_field session) ≟ Just expected
+
+rejects : Text → Bool
+rejects text = case edit_query (commit_text text 1) (encode_query (text_at_end "")) of
+  Left _ ⇒ True
+  Right _ ⇒ False
+
+stale : EditorSession → EditorSession → Bool
+stale before after =
+  let (accepted, retained) = apply_field_command (input_target before) (commit_text "late" 1) after
+  in not (input_target before ≟ "") && not accepted && encode_editor retained ≟ encode_editor after
+
+export
+kroger_input_checks : List (Text, Bool)
+kroger_input_checks =
+  let opened = tap ["kroger:open"] (RecipeApp (storefront_start 4) Nothing 0)
+      term = tap ["kroger:type", "term"] opened
+      empty = tap ["editor:clear"] term
+      composing = type_query (compose_text "食🍚" 1) empty
+      entered = type_query (commit_text "rice" 1) composing
+      cancelled = editor_action "system:back" entered
+      reopened = tap ["kroger:type", "term"] cancelled
+      zip = tap ["kroger:type", "zip"] opened
+      found = editor_done entered
+  in [("a product search has its own keyboard generation", not (input_target term ≟ "") &&
+       not (input_target term ≟ input_target zip) && stale term empty && stale term zip),
+      ("query composition survives UTF-16 session transport", case decode_editor (encode_editor composing) of
+         Left _ ⇒ False
+         Right restored ⇒ decode_fields (input_snapshot restored) ≟
+           Right ["green-grocer-input-v1", input_target composing, "食🍚", "3", "3", "0", "3"]),
+      ("commit replaces composing text without altering a recipe", text_is "rice" entered &&
+         null entered.shopping.saved_recipes && null entered.shopping.picked_packs),
+      ("Back and Cancel return to the same visit without submitting", case
+         (opened.shopping.screen, cancelled.shopping.screen, (tap ["kroger:cancel"] entered).shopping.screen) of
+           (kroger_visit first, kroger_visit back, kroger_visit cancel) ⇒
+             first ≟ back && first ≟ cancel && input_target cancelled ≟ "" && stale entered reopened
+           _ ⇒ False),
+      ("Done and Find both search the selected shelf", encode_editor found ≟
+         encode_editor (tap ["kroger:find"] entered) && input_target found ≟ "" &&
+         any (\row ⇒ isInfixOf "Sample jasmine rice" row.text) (editor_view found).rows),
+      ("ZIP editing retains leading zeroes", text_is "01801"
+         (type_query (commit_text "01801" 1) (tap ["editor:clear"] zip))),
+      ("single-line limit counts characters and rejects request separators",
+         not (rejects (pack (replicate 80 '🍚'))) && rejects (pack (replicate 81 'a')) &&
+           all rejects ["rice\tmilk", "rice\nmilk", "rice\r", pack [chr 0], pack [chr 8232]]),
+      ("bad query framing and split surrogate positions are refused", case
+         (read_query (encode_query (EditingText "🍚" (SelectedText 0 1 Nothing))),
+          read_query (encode_query (text_at_end "rice") ++ "0:")) of
+           (Left _, Left _) ⇒ True
+           _ ⇒ False)]
+
+%export "dex:kroger_input_checks"
+main : IO ()
+main = do
+  observed ← traverse (\(name, passed) ⇒ do
+    putStrLn ((if passed then "PASS " else "FAIL ") ++ name)
+    pure passed) kroger_input_checks
+  if all id observed then putStrLn ("kroger_input_checks " ++ show (length observed)) else exitFailure

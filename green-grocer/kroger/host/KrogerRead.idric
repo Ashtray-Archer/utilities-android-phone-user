@@ -1,0 +1,332 @@
+module KrogerRead
+
+import Data.List
+import Data.List1
+import Data.Text
+import KrogerDemo
+import KrogerExchange
+import KrogerJson
+import KrogerPlan
+import KrogerTypes
+import KrogerWire
+import Network.HTTP
+import Network.Types
+import Network.URL
+import Response
+import System
+import System.File
+
+%unbound_implicits off
+
+-- Each command publishes only a complete projection.
+-- No live secret, search string or location goes on the command line.
+export
+covering
+read_catalog : List Text → List Text → IO (Either Text Text)
+
+choice catalog_query one_of
+  stores_near Text
+  store_details Text
+  product_page Text Text Text Text
+  product_details Text Text
+
+record Registration where
+  constructor Registered
+  origin : Text
+  basic : Text
+
+record CatalogAccess where
+  constructor Authorized
+  service : Registration
+  scope : Text
+  bearer : Text
+  started : Integer
+  expires : Integer
+
+ascii_digit : Char → Bool
+ascii_digit c = c >= '0' && c <= '9'
+
+identifier_character : Char → Bool
+identifier_character c = ascii_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+digits : Number → Text → Bool
+digits size value = length value ≟ size && all ascii_digit (unpack value)
+
+positive_number : Text → Bool
+positive_number value = length value > 0 && length value <= 9 &&
+  all ascii_digit (unpack value) && not (isPrefixOf "0" value)
+
+page : Text → Text → Text → Text → Either Text catalog_query
+page store term brand start =
+  -- Kroger counts every space in its eight-word limit. The brand filter
+  -- may stand alone and does not have the term's three-character minimum.
+  if valid_store_id store && not (term ≟ "" && brand ≟ "") &&
+     (term ≟ "" || valid_search_term term) &&
+     (brand ≟ "" || valid_search_text brand) &&
+     (start ≟ "" || (positive_number start && the Int (cast start) <= 250))
+    then Right (product_page store term brand start)
+    else Left "Invalid product search"
+
+query : List Text → Either Text catalog_query
+query ["stores", zip] = if digits 5 zip then Right (stores_near zip) else Left "Invalid ZIP"
+query ["store", store] = if valid_store_id store then Right (store_details store) else Left "Invalid store"
+query ["product", store, product] = if valid_store_id store && valid_product_code product
+  then Right (product_details store product) else Left "Invalid store or product ID"
+query ["search", store, term] = page store term "" ""
+query ["search", store, term, start] = page store term "" start
+query ["search", store, term, start, brand] = page store term brand start
+query ["brand", store, brand] = page store "" brand ""
+query ["brand", store, brand, start] = page store "" brand start
+query _ = Left "Expected one tab-separated stores, store, search, brand, product or refresh lookup"
+
+-- Query parameter values are UTF-8 first, then RFC 3986 percent escapes.
+escaped : Int → Text
+escaped byte = pack ['%', digit (div byte 16), digit (mod byte 16)]
+  where
+    digit : Int → Char
+    digit n = chr (if n < 10 then 48 + n else 55 + n)
+
+parameter_character : Char → Text
+parameter_character c =
+  let n = ord c
+      continuation = \value ⇒ escaped (128 + mod value 64)
+  in if identifier_character c || elem c ['-', '_', '.', '~'] then pack [c]
+     else if n < 128 then escaped n
+     else if n < 2048 then escaped (192 + div n 64) ++ continuation n
+     else if n < 65536 then escaped (224 + div n 4096) ++ continuation (div n 64) ++ continuation n
+     else escaped (240 + div n 262144) ++ continuation (div n 4096) ++
+       continuation (div n 64) ++ continuation n
+
+parameter : Text → Text → Text
+parameter key "" = ""
+parameter key value = "&filter." ++ key ++ "=" ++ concatMap parameter_character (unpack value)
+
+target_path : catalog_query → Text
+target_path (stores_near zip) = "/locations?filter.zipCode.near=" ++ zip ++ "&filter.limit=10"
+target_path (store_details store) = "/locations/" ++ store
+target_path (product_details store product) = "/products/" ++ product ++ "?filter.locationId=" ++ store
+target_path (product_page store term brand start) =
+  "/products?filter.locationId=" ++ store ++ parameter "term" term ++ parameter "brand" brand ++
+    parameter "start" start ++ "&filter.limit=10"
+
+-- An ID-only product list search drops the store filter. Always address
+-- the detail resource and require the identity echoed by the response.
+checked_details : Text → Text → Text → Either Text (List KrogerOffer)
+checked_details store product body = do
+  offers ← decode_offers store body
+  if not (null offers) && all (\offer ⇒ offer.product_id ≟ product && offer.location_id ≟ store) offers
+    then Right offers
+    else Left "Missing or mismatched product"
+
+project : catalog_query → Text → Either Text Text
+project (stores_near _) body = map encode_locations (decode_locations body)
+project (store_details store) body = do
+  [location] ← decode_locations body | _ ⇒ Left "Missing or ambiguous store"
+  if location.location_id ≟ store then Right (encode_locations [location]) else Left "Wrong store"
+project (product_page store _ _ _) body = map encode_offers (decode_offers store body)
+project (product_details store product) body = map encode_offers (checked_details store product body)
+
+private_registration : Text → Text → IO (Either Text Registration)
+private_registration host name = do
+  Just secret ← getEnv name | Nothing ⇒ pure (Left "Kroger registration unavailable")
+  let allowed = \c ⇒ identifier_character c || elem c ['+', '/', '=']
+  if length secret > 0 && length secret <= 4096 && all allowed (unpack secret)
+    then pure (Right (Registered host secret))
+    else pure (Left "Invalid Kroger registration")
+
+registration : List Text → IO (Either Text Registration)
+registration ["production"] = private_registration "https://api.kroger.com/v1" "KROGER_PRODUCTION_BASIC"
+registration ["certification"] = private_registration "https://api-ce.kroger.com/v1" "KROGER_CERTIFICATION_BASIC"
+registration ["fixture", port] =
+  if positive_number port && (the Int (cast port)) >= 1024 && (the Int (cast port)) <= 65535
+    then pure (Right (Registered ("http://127.0.0.1:" ++ port ++ "/v1") "Zml4dHVyZTp0ZXN0"))
+    else pure (Left "Invalid fixture port")
+registration _ = pure (Left "Expected production, certification or fixture PORT")
+
+required_scope : catalog_query → Text
+required_scope (product_page _ _ _ _) = "product.compact"
+required_scope (product_details _ _) = "product.compact"
+required_scope _ = ""
+
+request_for : Registration → catalog_query → Maybe Text → Either Text (request, List request_header)
+request_for service operation access = do
+  accept ← make_header "Accept" "application/json"
+  case access of
+    Nothing ⇒ do
+      url ← parse_url (service.origin ++ "/connect/oauth2/token")
+      auth ← make_credential_header "Authorization" ("Basic " ++ service.basic)
+      form ← make_header "Content-Type" "application/x-www-form-urlencoded"
+      let scope = case required_scope operation of
+            "" ⇒ ""
+            value ⇒ "&scope=" ++ value
+      Right (post url (http_body_from_string ("grant_type=client_credentials" ++ scope)),
+             [accept, form, auth])
+    Just token ⇒ do
+      url ← parse_url (service.origin ++ target_path operation)
+      auth ← make_credential_header "Authorization" ("Bearer " ++ token)
+      Right (get url, [accept, auth])
+
+-- Never print error bodies or untrusted request data. The caller decides
+-- when to make another request. ICU does not expose Retry-After here.
+covering
+perform : Either Text (request, List request_header) → IO (Either Text Text)
+perform (Left _) = pure (Left "Invalid request")
+perform (Right (message, headers)) = do
+  Right captured ← fetch_bytes_response_at_version http_one_one message headers
+    | Left reason ⇒ pure (Left (failure_description reason))
+  0 ← pure captured.redirect_count | _ ⇒ pure (Left "Unexpected Kroger redirect")
+  case captured.status of
+    200 ⇒ do
+      Right response ← response_text captured | Left reason ⇒ pure (Left (failure_description reason))
+      pure (Right response.body)
+    401 ⇒ pure (Left "Kroger authorization expired or rejected")
+    403 ⇒ pure (Left "Kroger permission denied")
+    404 ⇒ pure (Left "Kroger item or store not found")
+    429 ⇒ pure (Left "Kroger request limit reached")
+    status ⇒ pure (Left ("Kroger HTTP " ++ show status))
+
+usable : CatalogAccess → Integer → Bool
+usable access now = now >= access.started && now < access.expires
+
+-- Each session is bound to a single registration. A one-shot invocation
+-- delays reading the environment until its entire input has been validated.
+covering
+authorize : IO (Either Text Registration) → Maybe CatalogAccess → catalog_query → IO (Either Text CatalogAccess)
+authorize registered (Just cached) lookup = do
+  now ← time
+  if cached.scope ≟ required_scope lookup && usable cached now
+    then pure (Right cached)
+    else authorize registered Nothing lookup
+authorize registered Nothing lookup = do
+  Right service ← registered | Left reason ⇒ pure (Left reason)
+  started ← time
+  Right reply ← perform (request_for service lookup Nothing) | Left reason ⇒ pure (Left reason)
+  Right (token, duration) ← pure (decode_access reply) | Left _ ⇒ pure (Left "Invalid Kroger authorization")
+  pure (Right (Authorized service (required_scope lookup) token started (started + cast duration)))
+
+covering
+retrieve : CatalogAccess → catalog_query → IO (Either Text Text)
+retrieve access lookup = do
+  now ← time
+  if not (usable access now)
+    then pure (Left "Expired Kroger authorization")
+    else perform (request_for access.service lookup (Just access.bearer))
+
+-- Do not issue later reads after a failure, or publish earlier results.
+covering
+refresh_details : CatalogAccess → Text → List Text → IO (Either Text (List KrogerOffer))
+refresh_details _ _ [] = pure (Right [])
+refresh_details access store (product :: remaining) = do
+  Right body ← retrieve access (product_details store product) | Left reason ⇒ pure (Left reason)
+  Right offers ← pure (checked_details store product body) | Left _ ⇒ pure (Left "Invalid Kroger response")
+  rest ← refresh_details access store remaining
+  pure (map (offers ++) rest)
+
+covering
+read_session : IO (Either Text Registration) → Maybe CatalogAccess → List Text →
+               IO (Either Text (CatalogAccess, Text))
+read_session registered cached ("refresh" :: store :: first :: others) = do
+  let products = first :: others
+  -- Bound the number of detail GETs and reject duplicates before any HTTP.
+  if not (valid_refresh store products)
+    then pure (Left "Invalid store or product selection")
+    else do
+      Right access ← authorize registered cached (product_details store first) | Left reason ⇒ pure (Left reason)
+      result ← refresh_details access store products
+      pure (map (\offers ⇒ (access, encode_offers offers)) result)
+read_session _ _ ("refresh" :: _) = pure (Left "Invalid store or product selection")
+read_session registered cached fields = do
+  Right lookup ← pure (query fields) | Left reason ⇒ pure (Left reason)
+  Right access ← authorize registered cached lookup | Left reason ⇒ pure (Left reason)
+  Right response ← retrieve access lookup | Left reason ⇒ pure (Left reason)
+  pure (case project lookup response of
+    Left _ ⇒ Left "Invalid Kroger response"
+    Right projection ⇒ Right (access, projection))
+
+read_catalog environment fields = do
+  result ← read_session (registration environment) Nothing fields
+  pure (map snd result)
+
+-- Keep the shopper's quantities and chosen item entirely outside HTTP.
+covering
+run : List Text → List Text → IO (Either Text Text)
+run environment ["plan", store, product, item, unit, needed, owned] = do
+  Right goal ← pure (read_goal item unit needed owned) | Left reason ⇒ pure (Left reason)
+  result ← read_catalog environment ["product", store, product]
+  pure (do
+    wire ← result
+    offers ← read_offers store wire
+    plan_report goal offers)
+run _ ("plan" :: _) = pure (Left "Expected plan, store, product, item, unit, required, owned")
+run environment fields = read_catalog environment fields
+
+diagnose : Text → IO ()
+diagnose reason = do
+  _ ← fPutStrLn stderr reason
+  fflush stderr
+
+covering
+phone_read : Maybe Registration → Maybe CatalogAccess → List Text →
+             IO (Either Text (Maybe CatalogAccess, Text))
+phone_read Nothing _ fields =
+  pure (map (\text ⇒ (Nothing, text)) (demo_catalog fields))
+phone_read (Just service) cached fields = do
+  result ← read_session (pure (Right service)) cached fields
+  pure (map (\(access, text) ⇒ (Just access, text)) result)
+
+-- Use one family of file handles for both line reads and explicit flushes.
+-- Only a new input line can start another exchange, even after a 401 or 429.
+covering
+phone_loop : Text → Maybe Registration → Maybe CatalogAccess → IO ()
+phone_loop source service cached = do
+  Right line ← fGetLine stdin | Left _ ⇒ do
+    diagnose "Cannot read phone input"
+    exitFailure
+  ended ← fEOF stdin
+  -- fGetLine uses a C string. Refuse a truncated prefix instead of treating
+  -- text before an embedded NUL as a complete command.
+  if ended && line ≟ "" then pure () else do
+    True ← pure (length line <= 762 && isSuffixOf "\n" line) | False ⇒ do
+      diagnose "Invalid phone request"
+      phone_loop source service cached
+    [command] ← pure (lines line) | _ ⇒ do
+      diagnose "Invalid phone request"
+      phone_loop source service cached
+    Right fields ← pure (reader_fields command) | Left reason ⇒ do
+      diagnose reason
+      phone_loop source service cached
+    Right (next, projection) ← phone_read service cached fields | Left reason ⇒ do
+      diagnose reason
+      phone_loop source service Nothing
+    Right reply ← pure (reader_reply source command projection) | Left reason ⇒ do
+      diagnose reason
+      phone_loop source service Nothing
+    Right () ← fPutStrLn stdout reply | Left _ ⇒ exitFailure
+    fflush stdout
+    phone_loop source service next
+
+covering
+start : List Text → IO ()
+start ["phone", "demo"] = phone_loop "demo" Nothing Nothing
+start ("phone" :: source :: args) = do
+  Right service ← registration (source :: args) | Left reason ⇒ do
+    diagnose reason
+    exitFailure
+  phone_loop source (Just service) Nothing
+start ["phone"] = do
+  diagnose "Expected phone production, certification, fixture PORT or demo"
+  exitFailure
+start environment = do
+  command ← getLine
+  result ← KrogerRead.run environment (forget (split (≟ '\t') command))
+  case result of
+    Right text ⇒ putStr text
+    Left reason ⇒ do
+      diagnose reason
+      exitFailure
+
+covering
+main : IO ()
+main = do
+  args ← getArgs
+  start (drop 1 args)

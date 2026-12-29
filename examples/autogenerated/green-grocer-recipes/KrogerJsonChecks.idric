@@ -1,0 +1,96 @@
+module KrogerJsonChecks
+
+import KrogerJson
+import KrogerTypes
+import Data.List
+import Data.Text
+import System
+
+%unbound_implicits off
+
+refused : {0 value : Type} → Either Text value → Bool
+refused (Left _) = True
+refused (Right _) = False
+
+stores : Text
+stores = "{\"locationId\":\"01800605\",\"name\":\"Sample \\uD83C\\uDF5A\",\"address\":{\"addressLine1\":\"1 Main St\",\"city\":\"Sample\",\"state\":\"MI\",\"zipCode\":\"00001\"}}"
+
+locations : Text → Either Text (List KrogerLocation)
+locations rows = decode_locations ("{\"data\":[" ++ rows ++ "]}")
+
+offers : Text → Either Text (List KrogerOffer)
+offers items = decode_offers "01800605"
+  ("{\"data\":{\"productId\":\"0000000000123\",\"upc\":\"000012345678\",\"description\":\"Rice \\u00e9\",\"aisleLocations\":[{\"number\":\"07\",\"shelfNumber\":3},{\"number\":\"10\",\"shelfNumber\":\"01\"}],\"items\":[" ++ items ++ "]}}")
+
+priced : Text → Either Text (List KrogerOffer)
+priced amount = offers ("{\"itemId\":\"00001\",\"price\":{\"regular\":" ++ amount ++ "}}")
+
+first_item : Text
+first_item = "{\"itemId\":\"00001\",\"size\":\"300 g\",\"soldBy\":\"UNIT\",\"price\":{\"regular\":2.40,\"promo\":0},\"inventory\":{\"stockLevel\":\"LOW\"},\"fulfillment\":{\"instore\":true,\"curbside\":false,\"delivery\":true}}"
+
+second_item : Text
+second_item = "{\"itemId\":\"00002\",\"size\":\"500 g\",\"nationalPrice\":{\"regular\":99.99},\"fulfillment\":{\"instore\":true}}"
+
+authorization : Text → Text → Either Text (Text, Number)
+authorization value lifetime = decode_access ("{\"access_token\":\"" ++ value ++
+  "\",\"expires_in\":" ++ lifetime ++ ",\"token_type\":\"Bearer\"}")
+
+checks : List (Text, Bool)
+checks =
+  [("location list preserves Unicode and leading zeroes", case locations stores of
+       Right [store] ⇒ store.location_id ≟ "01800605" && store.store_name ≟ "Sample 🍚" &&
+         store.address_line ≟ "1 Main St" && store.zip_code ≟ "00001"
+       _ ⇒ False),
+   ("location detail accepts whitespace and unrelated nested fields", case decode_locations
+       (" \n{\"meta\":{\"other\":[-3.4e+9,null,true,false]},\"data\":" ++ stores ++ "}\r\t") of
+       Right [store] ⇒ store.region ≟ "MI" && store.city ≟ "Sample"
+       _ ⇒ False),
+   ("empty locations and products stay empty", case (locations "", decode_offers "01800605" "{\"data\":[]}") of
+       (Right [], Right []) ⇒ True
+       _ ⇒ False),
+   ("duplicate locations refuse", refused (locations (stores ++ "," ++ stores))),
+   ("multiple item rows keep price, placement and stock separate", case offers (first_item ++ "," ++ second_item) of
+       Right [first, second] ⇒ first.location_id ≟ "01800605" && first.product_id ≟ "0000000000123" &&
+         first.upc ≟ "000012345678" && first.item_id ≟ "00001" && first.description ≟ "Rice é" &&
+         first.aisle ≟ "07" && first.shelf ≟ "3" && first.size_label ≟ "300 g" && first.sold_by ≟ "UNIT" &&
+         first.regular_cents ≟ Just 240 && first.promo_cents ≟ Nothing && first.stock_level ≟ "LOW" &&
+         first.in_store ≟ Just True && first.pickup ≟ Just False && first.delivery ≟ Just True &&
+         second.item_id ≟ "00002" && second.in_store ≟ Just True && second.stock_level ≟ "" &&
+         second.regular_cents ≟ Nothing && second.pickup ≟ Nothing
+       _ ⇒ False),
+   ("product list allows unknown UPC and absent price", case decode_offers "01800605"
+       "{\"data\":[{\"productId\":\"00001\",\"description\":\"Tea\",\"items\":[{\"itemId\":\"01\",\"price\":null}]}]}" of
+       Right [item] ⇒ item.upc ≟ "" && item.regular_cents ≟ Nothing && item.aisle ≟ ""
+       _ ⇒ False),
+   ("exact cent values beyond binary precision", case offers
+       "{\"itemId\":\"00001\",\"price\":{\"regular\":9007199254740993.010,\"promo\":2.9}}" of
+       Right [item] ⇒ item.regular_cents ≟ Just 900719925474099301 && item.promo_cents ≟ Just 290
+       _ ⇒ False),
+   ("bad amounts never become usable prices", all (\value ⇒ refused (priced value))
+       ["2.409", "-1", "2e-3", "2.", "01", "\"2.40\"", "false", "NaN"]),
+   ("no location and conflicting location refuse", refused (decode_offers "" "{\"data\":[]}") &&
+       refused (offers "{\"itemId\":\"00001\",\"locationId\":\"00000002\"}")),
+   ("ambiguous or malformed items refuse the entire response",
+       refused (offers (first_item ++ "," ++ first_item)) &&
+       refused (offers (first_item ++ ",{\"itemId\":2}")) &&
+       refused (offers "{\"itemId\":\"1\",\"fulfillment\":{\"curbside\":\"true\"}}")),
+   ("duplicate product identities refuse", refused (decode_offers "01800605"
+       "{\"data\":[{\"productId\":\"001\",\"description\":\"Tea\"},{\"productId\":\"001\",\"description\":\"Coffee\"}]}")),
+   ("duplicate decoded keys refuse", refused (offers "{\"itemId\":\"a\",\"\\u0069temId\":\"b\"}")),
+   ("invalid escapes, surrogate pairs and literal controls refuse", all (\bad ⇒ refused
+       (locations ("{\"name\":\"" ++ bad ++ "\",\"locationId\":\"00000001\"}")))
+       ["\\uD800", "\\uDC00", "\\uD800\\u0041", "\\uZZZZ", "\\z", "\n"]),
+   ("truncated and trailing data refuse", all (\bad ⇒ refused (decode_locations bad))
+       ["", "null", "{\"data\":[", "{\"data\":[]}!", "{\"data\":[],}", "{\"data\":null}",
+        "{\"data\":[],\"bad\":[1,]}", "{\"data\":[],\"bad\":-.1}"]),
+   ("bearer lifetime stays integral", authorization "fixture.123==" "1800" ≟ Right ("fixture.123==", 1800)),
+   ("missing type, bad bearer and invalid lifetimes refuse", refused
+        (decode_access "{\"access_token\":\"fixture\",\"expires_in\":60}") &&
+        refused (authorization "fixture\\r\\n" "60") && refused (authorization "fixture" "0") &&
+        refused (authorization "fixture" "1.5"))]
+
+%export "dex:kroger_json_checks"
+main : IO ()
+main = do
+  traverse_ (\(name, passed) ⇒ putStrLn ((if passed then "PASS " else "FAIL ") ++ name)) checks
+  if all snd checks then putStrLn ("kroger_json_checks " ++ show (length checks)) else exitFailure

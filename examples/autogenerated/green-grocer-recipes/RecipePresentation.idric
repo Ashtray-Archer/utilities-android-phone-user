@@ -1,0 +1,23 @@
+module RecipePresentation
+
+%unbound_implicits off
+
+
+public export
+record RecipeControl where
+  constructor Control
+  label : Text
+  action_token : Text
+
+public export
+record RecipeRow where
+  constructor Row
+  text : Text
+  controls : List RecipeControl
+
+public export
+record RecipeView where
+  constructor View
+  title : Text
+  notice : Text
+  rows : List RecipeRow

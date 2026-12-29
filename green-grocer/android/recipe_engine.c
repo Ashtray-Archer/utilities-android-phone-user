@@ -20,7 +20,9 @@ static struct {
     jobject loader;
     jclass generated;
     jstring session;
-    jmethodID start, valid, view, action, restore, import, hash, can_go_back;
+    /* Immutable Idriç projections, replaced under the session mutex. */
+    jstring edit_view, edit_snapshot;
+    jmethodID start, valid, view, action, restore, restore_trip, import, hash, can_go_back;
     jmethodID effectful, merge, input, snapshot, replace;
     ALooper *looper;
     uint64_t revision;
@@ -35,13 +37,24 @@ static bool exception(JNIEnv *env, const char *operation) {
     return true;
 }
 
-static bool present(JNIEnv *env, jstring session, gg_recipe_view *view, bool commit) {
+static void forget_edit(JNIEnv *env) {
+    if (runtime.edit_view != NULL) (*env)->DeleteGlobalRef(env, runtime.edit_view);
+    if (runtime.edit_snapshot != NULL) (*env)->DeleteGlobalRef(env, runtime.edit_snapshot);
+    runtime.edit_view = runtime.edit_snapshot = NULL;
+}
+
+static bool present_checked(JNIEnv *env, jstring session, gg_recipe_view *view, bool commit,
+                            jstring projection, jstring snapshot) {
     if (session == NULL || exception(env, "session result")) return false;
     /* Opaque transport budget, independent of exact domain numbers. */
     if ((*env)->GetStringLength(env, session) > 8388608) return false;
-    jboolean valid = (*env)->CallStaticBooleanMethod(env, runtime.generated, runtime.valid, session);
-    if (exception(env, "validate checked session") || valid != JNI_TRUE) return false;
-    jstring encoded = (*env)->CallStaticObjectMethod(env, runtime.generated, runtime.view, session);
+    /* A repaint of this exact revision already passed validation on commit. */
+    if (commit || projection == NULL) {
+        jboolean valid = (*env)->CallStaticBooleanMethod(env, runtime.generated, runtime.valid, session);
+        if (exception(env, "validate checked session") || valid != JNI_TRUE) return false;
+    }
+    jstring encoded = projection != NULL ? projection :
+        (*env)->CallStaticObjectMethod(env, runtime.generated, runtime.view, session);
     if (exception(env, "project checked session") || encoded == NULL) return false;
     jsize units = (*env)->GetStringLength(env, encoded);
     const jchar *text = (*env)->GetStringChars(env, encoded, NULL);
@@ -57,6 +70,21 @@ static bool present(JNIEnv *env, jstring session, gg_recipe_view *view, bool com
             gg_recipe_view_dispose(&candidate);
             return false;
         }
+        jstring new_view = NULL, new_snapshot = NULL;
+        if (snapshot != NULL) {
+            new_view = (*env)->NewGlobalRef(env, encoded);
+            if (new_view != NULL) new_snapshot = (*env)->NewGlobalRef(env, snapshot);
+            if (exception(env, "retain keyboard projections") || new_snapshot == NULL) {
+                if (new_view != NULL) (*env)->DeleteGlobalRef(env, new_view);
+                if (new_snapshot != NULL) (*env)->DeleteGlobalRef(env, new_snapshot);
+                (*env)->DeleteGlobalRef(env, retained);
+                gg_recipe_view_dispose(&candidate);
+                return false;
+            }
+        }
+        forget_edit(env);
+        runtime.edit_view = new_view;
+        runtime.edit_snapshot = new_snapshot;
         if (runtime.session != NULL) (*env)->DeleteGlobalRef(env, runtime.session);
         runtime.session = retained;
         ++runtime.revision;
@@ -71,6 +99,13 @@ static bool present(JNIEnv *env, jstring session, gg_recipe_view *view, bool com
             (unsigned int)hash, view->row_count);
 #endif
     return true;
+}
+
+static bool present(JNIEnv *env, jstring session, gg_recipe_view *view, bool commit) {
+    /* Non-committing callers repaint only the retained runtime session. */
+    bool retained = !commit && runtime.edit_view != NULL &&
+        (*env)->IsSameObject(env, session, runtime.session) == JNI_TRUE;
+    return present_checked(env, session, view, commit, retained ? runtime.edit_view : NULL, NULL);
 }
 
 static bool load_asset(JNIEnv *env, ANativeActivity *activity) {
@@ -117,6 +152,8 @@ static bool load_asset(JNIEnv *env, ANativeActivity *activity) {
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.restore = (*env)->GetStaticMethodID(env, generated, "recipe_session_restore",
         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    runtime.restore_trip = (*env)->GetStaticMethodID(env, generated, "recipe_session_restore_trip",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.import = (*env)->GetStaticMethodID(env, generated, "recipe_session_import",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
     runtime.can_go_back = (*env)->GetStaticMethodID(env, generated, "recipe_session_can_go_back", "(Ljava/lang/String;)Z");
@@ -134,7 +171,8 @@ static bool load_asset(JNIEnv *env, ANativeActivity *activity) {
     if (exception(env, "recipe export descriptors") || string_type == NULL) goto done;
     runtime.hash = (*env)->GetMethodID(env, string_type, "hashCode", "()I");
     success = !exception(env, "view hash descriptor") && runtime.start != NULL && runtime.valid != NULL &&
-        runtime.view != NULL && runtime.action != NULL && runtime.restore != NULL && runtime.import != NULL &&
+        runtime.view != NULL && runtime.action != NULL && runtime.restore != NULL &&
+        runtime.restore_trip != NULL && runtime.import != NULL &&
         runtime.hash != NULL && runtime.can_go_back != NULL && runtime.effectful != NULL &&
         runtime.merge != NULL && runtime.input != NULL && runtime.snapshot != NULL && runtime.replace != NULL;
 done:
@@ -197,13 +235,21 @@ bool gg_recipe_engine_open(gg_recipe_engine *engine, ANativeActivity *activity,
         struct tm local;
         jint month = now != (time_t)-1 && localtime_r(&now, &local) != NULL ? local.tm_mon + 1 : 0;
         jstring initial = (*engine->env)->CallStaticObjectMethod(engine->env, runtime.generated, runtime.start, month);
-        if (!exception(engine->env, "new recipe session") && present(engine->env, initial, view, true)) {
-            runtime.vm = engine->vm;
-            memcpy(runtime.directory, engine->directory, (size_t)length + 1);
-            success = restore_directory(engine, view);
+        if (!exception(engine->env, "new recipe session") && present(engine->env, initial, view, true) &&
+            restore_directory(engine, view)) {
+            jstring location = (*engine->env)->NewStringUTF(engine->env, engine->directory);
+            jstring restored = location == NULL ? NULL : (*engine->env)->CallStaticObjectMethod(
+                engine->env, runtime.generated, runtime.restore_trip, runtime.session, location);
+            success = !exception(engine->env, "restore shopping list") &&
+                present(engine->env, restored, view, true);
+            if (success) {
+                runtime.vm = engine->vm;
+                memcpy(runtime.directory, engine->directory, (size_t)length + 1);
+            }
         }
     }
     if (!success && runtime.vm == NULL) {
+        forget_edit(engine->env);
         if (runtime.loader != NULL) (*engine->env)->DeleteGlobalRef(engine->env, runtime.loader);
         if (runtime.generated != NULL) (*engine->env)->DeleteGlobalRef(engine->env, runtime.generated);
         if (runtime.session != NULL) (*engine->env)->DeleteGlobalRef(engine->env, runtime.session);
@@ -338,7 +384,8 @@ bool gg_recipe_engine_snapshot(JNIEnv *env, gg_recipe_input_snapshot *snapshot) 
     bool success = false;
     (void)pthread_mutex_lock(&runtime_mutex);
     if (runtime.session == NULL) goto done;
-    jstring encoded = (*env)->CallStaticObjectMethod(env, runtime.generated, runtime.snapshot, runtime.session);
+    jstring encoded = runtime.edit_snapshot != NULL ? runtime.edit_snapshot :
+        (*env)->CallStaticObjectMethod(env, runtime.generated, runtime.snapshot, runtime.session);
     if (encoded == NULL || exception(env, "keyboard snapshot")) goto done;
     jsize units = (*env)->GetStringLength(env, encoded);
     if (units > 8388608) goto done;
@@ -370,12 +417,18 @@ static bool apply_input_reply(JNIEnv *env, jstring encoded) {
         jsize units = (*env)->GetStringLength(env, encoded);
         const jchar *characters = units <= 8388608 ? (*env)->GetStringChars(env, encoded, NULL) : NULL;
         if (characters != NULL) {
-            gg_recipe_fields top = {characters, (size_t)units, 0}, status, session;
+            gg_recipe_fields top = {characters, (size_t)units, 0}, status, session, screen, snapshot;
             if (gg_recipe_field(&top, &status) && gg_recipe_field(&top, &session) &&
+                gg_recipe_field(&top, &screen) && gg_recipe_field(&top, &snapshot) &&
                 top.cursor == top.units && (field_is(status, "yes") || field_is(status, "no"))) {
                 jstring next = (*env)->NewString(env, session.text, (jsize)session.units);
+                jstring shown = next == NULL ? NULL :
+                    (*env)->NewString(env, screen.text, (jsize)screen.units);
+                jstring field = shown == NULL ? NULL :
+                    (*env)->NewString(env, snapshot.text, (jsize)snapshot.units);
                 gg_recipe_view projected = {0};
-                bool committed = present(env, next, &projected, true);
+                bool committed = !exception(env, "copy keyboard projections") && field != NULL &&
+                    present_checked(env, next, &projected, true, shown, field);
                 gg_recipe_view_dispose(&projected);
                 accepted = committed && field_is(status, "yes");
             }

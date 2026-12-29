@@ -37,7 +37,7 @@ if (target === 'x86_64') {
     "$application/green-grocer/android/recipe/AndroidManifest.xml" > "$output/AndroidManifest.xml"
 }
 env ANDROID_HOME="$sdk" ANDROID_BUILD_TOOLS="$sdk/build-tools/36.0.0" \
- ANDROID_PACKAGE_ID=org.isomorphisms.greengrocer ANDROID_VERSION_CODE=2 ANDROID_VERSION_NAME=0.2 \
+ ANDROID_PACKAGE_ID=org.isomorphisms.greengrocer ANDROID_VERSION_CODE=3 ANDROID_VERSION_NAME=0.3 \
  ANDROID_MIN_SDK=26 ANDROID_TARGET_SDK=36 ANDROID_EXPECTED_LABEL='Green Grocer' \
  ANDROID_KEYSTORE="$key" ANDROID_KEYSTORE_TYPE=PKCS12 ANDROID_KEY_ALIAS=wegert-debug \
  ANDROID_STORE_PASSWORD=wegert-debug ANDROID_KEY_PASSWORD=wegert-debug \
@@ -51,5 +51,5 @@ env ANDROID_HOME="$sdk" ANDROID_BUILD_TOOLS="$sdk/build-tools/36.0.0" \
 unzip -p "$output/green-grocer-recipes-$target.apk" assets/recipes.dex > "$output/received-recipes.dex"
 cmp "$recipes" "$output/received-recipes.dex"
 sha256sum "$recipes" "$callback" "$output/green-grocer-recipes-$target.apk" > "$output/digests.txt"
-printf 'package\torg.isomorphisms.greengrocer\nversion_code\t2\nrecipe_DEX_bytes\tPASS\npackaging\tPASS\nproducer_approval\tNOT_RUN\ninstalled_recipe_UI\tNOT_RUN\nphysical_A1\tNOT_RUN\nphysical_C67\tNOT_RUN\n' > "$output/result.tsv"
+printf 'package\torg.isomorphisms.greengrocer\nversion_code\t3\nrecipe_DEX_bytes\tPASS\npackaging\tPASS\nproducer_approval\tNOT_RUN\ninstalled_recipe_UI\tNOT_RUN\nphysical_A1\tNOT_RUN\nphysical_C67\tNOT_RUN\n' > "$output/result.tsv"
 printf '\033[32mPASS\033[0m stable-signer recipe %s candidate; independent producer and execution gates remain separate\n' "$target"

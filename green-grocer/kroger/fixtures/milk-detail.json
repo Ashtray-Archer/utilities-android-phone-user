@@ -1,0 +1,5 @@
+{"data":{
+  "productId":"0000000000210","upc":"0000000000210","description":"Sample whole milk",
+  "aisleLocations":[{"number":"14","shelfNumber":"4"}],
+  "items":[{"itemId":"0000023456782","size":"1 L","soldBy":"UNIT","price":{"regular":1.95},"inventory":{"stockLevel":"HIGH"},"fulfillment":{"instore":true,"curbside":true,"delivery":true}}]
+}}
