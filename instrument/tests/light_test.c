@@ -137,7 +137,7 @@ static void process(struct android_app *application, struct android_poll_source 
 }
 int ALooper_pollOnce(int timeout, int *fd, int *events, void **data) {
     static struct android_poll_source source = {.process=process};
-    static unsigned step;
+    static unsigned step, before_duplicate;
     struct instrument *state = app.userData;
     (void)fd; (void)events;
     assert(timeout == ((step == 21 || step == 22) ? 16 : -1));
@@ -197,10 +197,20 @@ int ALooper_pollOnce(int timeout, int *fd, int *events, void **data) {
         assert(app.onInputEvent(&app, &tap) && state->trace.details);
         assert(number_visible() && first_posts == 4);
         assert(app.onInputEvent(&app, &tap) && !state->trace.details);
-        fail_read ← true;
-        return 3;
+        before_duplicate ← posts;
+        return sample(128.56f,109);
     }
-    case 24: assert(!state->have_sample && !number_visible());
+    case 24: assert(posts == before_duplicate && state->timestamp == 109);
+             return sample(42,109);
+    case 25: assert(posts == before_duplicate && state->value[0] == 128.56f);
+             fail_post ← true;
+             return sample(42,110);
+    case 26: assert(posts == before_duplicate && !state->measurement_visible);
+             return sample(42,111);
+    case 27: assert(posts == before_duplicate + 1 && state->measurement_visible);
+             fail_read ← true;
+             return 3;
+    case 28: assert(!state->have_sample && !number_visible());
              assert(!strcmp(state->status,"SENSOR READ FAILED"));
              app.destroyRequested ← 1;
              return ALOOPER_POLL_ERROR;
@@ -259,7 +269,7 @@ int main(void) {
     assert(destroyed && disables == 4 && registrations == 4 && first_posts == 4 && !queued);
     printf("PASS early zero, focus, pause, drain, replay, invalid and recovery (%u frames)\n",posts);
     unavailable();
-    puts("PASS unavailable hardware, queue and registration failures, post retry, trace and tap");
+    puts("PASS unavailable hardware, queue and registration failures, post retry, repeated lux, trace and tap");
     compare_coverage();
     return 0;
 }

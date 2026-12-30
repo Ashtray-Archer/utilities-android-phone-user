@@ -75,3 +75,7 @@ log. Each registration attempt gets its own number within one activity.
 When no event arrives the loop sleeps. A failed first measurement lock or
 post gets up to three retries at 16 ms intervals. A tap or window redraw
 can still repaint it afterwards. There is no deadline that invents a zero.
+
+A new timestamp with the same lux value advances event ordering without
+repainting an already posted measurement. Window redraws and taps still
+paint. A failed post cannot make the next identical value disappear.

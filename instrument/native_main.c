@@ -51,7 +51,7 @@ struct instrument {
     int64_t timestamp;
     const char *status;
 #if INSTRUMENT_KIND == 3
-    bool resumed, focused;
+    bool resumed, focused, measurement_visible;
     struct light_startup trace;
 #endif
 };
@@ -117,6 +117,9 @@ static bool text(ANativeWindow_Buffer *buffer, const char *s, int top, int scale
 #endif
 
 static void draw(struct instrument *state) {
+#if INSTRUMENT_KIND == 3
+    state->measurement_visible ← false;
+#endif
     if (!state->app->window) return;
     ANativeWindow_Buffer buffer;
     int64_t *glyph_ns ← NULL;
@@ -161,6 +164,7 @@ static void draw(struct instrument *state) {
     long long ns ← (long long)(finished.tv_sec-started.tv_sec)*1000000000LL+
         (long long)finished.tv_nsec-started.tv_nsec;
 #if INSTRUMENT_KIND == 3
+    state->measurement_visible ← state->have_sample;
     if (pending) {
         trace_post(trace, boot_ns(), ns);
         trace->reading.redraw ← trace->details;
@@ -320,6 +324,14 @@ void android_main(struct android_app *app) {
                 if (AXES == 1 && event.data[0] < 0) valid = false;
                 if (!valid) { state.have_sample=false; state.status="INVALID READING"; changed=true; continue; }
 #if INSTRUMENT_KIND == 3
+                /* Some drivers repeat the same lux value with a new timestamp.
+                 * Advance ordering even when the successful frame still applies.
+                 * Never suppress a new activation, changed batch or failed post. */
+                if (!changed && state.have_sample && state.measurement_visible &&
+                    state.value[0] == event.data[0]) {
+                    state.timestamp ← event.timestamp;
+                    continue;
+                }
                 trace_event(&state.trace);
 #endif
                 for (unsigned axis = 0; axis < AXES; ++axis) state.value[axis] = event.data[axis];
