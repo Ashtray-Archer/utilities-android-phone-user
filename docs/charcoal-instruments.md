@@ -1,7 +1,7 @@
 # Charcoal sensor instruments
 
 Accelerometer, Spirit Level, Gyroscope and Magnetometer adopt the shared
-`isomorphisms/android-NDK@3e682fb1175beef5625dbd2418730220e49fc9bd`
+`isomorphisms/android-NDK@38d6899706d855201239d86e1629e2620c0e8821`
 charcoal contract. The common instrument adapter is also used by standalone
 Ambient Light; that consumer must adopt this source and theme resources too.
 
@@ -25,8 +25,8 @@ Existing ICK source production, native build, package, host geometry and
 same-candidate replacement checks remain in force. Signed builds, API29/API34
 visual/state/rotation checks and physical MIRO C67 acceptance are pending.
 
-The instrument workflow's expired Grease artifact is replaced with a retained
-artifact containing the identical verified runtime binary, SHA256
+The instrument workflow uses the pinned FastChat build action to restore or
+rebuild the Grease runtime from source. The executable must match SHA256
 7e31cd05b7a9d8fb2a4a9e003a7f3fcb0159138506d17f0fb28da8cbe22aa85c.
 The public launcher and its digest are unchanged. No alternate shell or
 compiler is substituted; no release or installation is performed.
