@@ -41,11 +41,23 @@ static inline bool spirit_level_surface_valid(struct spirit_level_surface surfac
         surface.stride >= surface.width && surface.stride <= 16384;
 }
 
+/* The palette names ARGB integers. A window pixel is four RGBA bytes in
+ * memory, including when the host reads the pixel back as a single word. */
+static inline uint32_t spirit_level_rgba(uint32_t argb)
+{
+    const unsigned char bytes[4] = {
+        (unsigned char)(argb >> 16), (unsigned char)(argb >> 8),
+        (unsigned char)argb, (unsigned char)(argb >> 24)};
+    uint32_t pixel;
+    memcpy(&pixel, bytes, sizeof pixel);
+    return pixel;
+}
+
 static inline void spirit_level_pixel(
     struct spirit_level_surface surface, int x, int y, uint32_t color)
 {
     if (x >= 0 && x < surface.width && y >= 0 && y < surface.height) {
-        surface.pixels[(size_t)y * (size_t)surface.stride + (size_t)x] = color;
+        surface.pixels[(size_t)y * (size_t)surface.stride + (size_t)x] = spirit_level_rgba(color);
     }
 }
 
@@ -109,6 +121,7 @@ static inline void spirit_level_text(
 {
     static uint8_t masks[128][35];
     static unsigned char ready[128];
+    const uint32_t foreground = spirit_level_rgba(SPIRIT_LEVEL_LINE);
     for (int left = 4; *text != 0 && left + 5 < surface.width; ++text, left += 6) {
         unsigned codepoint = (unsigned char)*text;
         if (codepoint >= 128) continue;
@@ -125,7 +138,7 @@ static inline void spirit_level_text(
                 uint32_t under = surface.pixels[offset], color = 0;
                 for (unsigned shift = 0; shift < 32; shift += 8) {
                     unsigned channel = (((under >> shift)&255)*(255-coverage)+
-                        ((SPIRIT_LEVEL_LINE >> shift)&255)*coverage+127)/255;
+                        ((foreground >> shift)&255)*coverage+127)/255;
                     color |= channel << shift;
                 }
                 surface.pixels[offset] = color;

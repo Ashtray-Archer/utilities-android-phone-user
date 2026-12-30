@@ -17,7 +17,8 @@ PICKER_HEADERS = $(wildcard $(ROOT)/math-characters/app/src/main/c/*.h $(ROOT)/m
 spirit-tests: $(BUILD)/spirit_level_test
 	"$(BUILD)/spirit_level_test"
 
-$(BUILD)/spirit_level_test: $(ROOT)/spirit-level/tests/spirit_level_test.c $(SUBPIXEL_SOURCES)
+$(BUILD)/spirit_level_test: $(ROOT)/spirit-level/tests/spirit_level_test.c $(SUBPIXEL_SOURCES) \
+    $(ROOT)/spirit-level/app/src/main/c/spirit_level_renderer.h $(ROOT)/.charcoal/native/presentation/charcoal.h
 	mkdir -p "$(@D)"
 	$(ICK) $(ICK_FLAGS) $(MODEL_FLAGS) $(CFLAGS) -I"$(ROOT)/accelerometer/model" -I"$(ROOT)/spirit-level/model" -I"$(ROOT)/spirit-level/app/src/main/c" -I"$(SUBPIXEL_ROOT)/subpixel/include" $(filter %.c,$^) -lm -o "$@"
 
