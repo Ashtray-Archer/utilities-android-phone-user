@@ -180,6 +180,10 @@ static void test_sphere(void)
 static void test_renderer(void)
 {
     enum { WIDTH = 320, HEIGHT = 480, STRIDE = 327, GUARD = 16 };
+    /* Independent window bytes, never the palette's packed ARGB words. */
+    const unsigned char marker[] = {0xa8, 0xd5, 0xba, 0xff};
+    const unsigned char background[] = {0x21, 0x21, 0x21, 0xff};
+    const unsigned char line[] = {0xf4, 0xf4, 0xf4, 0xff};
     size_t count = (size_t)STRIDE * HEIGHT + 2 * GUARD;
     uint32_t *first = malloc(count * sizeof(*first));
     uint32_t *second = malloc(count * sizeof(*second));
@@ -199,6 +203,7 @@ static void test_renderer(void)
     assert(strstr(diagnostics, "X ") && strstr(diagnostics, " Y ") && strstr(diagnostics, " Z "));
     assert(strlen(diagnostics) * 6 + 4 < WIDTH);
     assert(spirit_level_draw(b, &view, diagnostics));
+    assert(memcmp(a.pixels, background, sizeof background) == 0);
     size_t line_pixels = 0;
     size_t marker_pixels = 0;
     size_t footer_difference = 0;
@@ -210,8 +215,8 @@ static void test_renderer(void)
                 assert(b.pixels[index] == UINT32_C(0x12345678));
             } else if (y < HEIGHT - SPIRIT_LEVEL_FOOTER_HEIGHT) {
                 assert(a.pixels[index] == b.pixels[index]);
-                line_pixels += a.pixels[index] == SPIRIT_LEVEL_LINE;
-                marker_pixels += a.pixels[index] == SPIRIT_LEVEL_MARKER;
+                line_pixels += memcmp(&a.pixels[index], line, sizeof line) == 0;
+                marker_pixels += memcmp(&a.pixels[index], marker, sizeof marker) == 0;
             } else {
                 footer_difference += a.pixels[index] != b.pixels[index];
             }
@@ -224,6 +229,11 @@ static void test_renderer(void)
         assert(first[count - 1U - (size_t)index] == UINT32_C(0x12345678));
         assert(second[count - 1U - (size_t)index] == UINT32_C(0x12345678));
     }
+    /* The flat face-up marker covers the center, including on a padded row. */
+    view = reading(0, 0, 9.81F, 0);
+    assert(spirit_level_draw(a, &view, diagnostics));
+    size_t center = (HEIGHT - SPIRIT_LEVEL_FOOTER_HEIGHT) / 2 * STRIDE + WIDTH / 2;
+    assert(memcmp(&a.pixels[center], marker, sizeof marker) == 0);
     /* Re-render a vertical line, a face-down pole and unavailable states. */
     view = reading(9.81F, 0, 0, 0);
     assert(spirit_level_draw(a, &view, diagnostics));
@@ -235,7 +245,8 @@ static void test_renderer(void)
         for (int y = 0; y < HEIGHT - SPIRIT_LEVEL_FOOTER_HEIGHT; ++y) {
             for (int x = 0; x < WIDTH; ++x) {
                 uint32_t pixel = a.pixels[(size_t)y * STRIDE + (size_t)x];
-                assert(pixel != SPIRIT_LEVEL_MARKER && pixel != SPIRIT_LEVEL_LINE);
+                assert(memcmp(&pixel, marker, sizeof marker) != 0);
+                assert(memcmp(&pixel, line, sizeof line) != 0);
             }
         }
     }

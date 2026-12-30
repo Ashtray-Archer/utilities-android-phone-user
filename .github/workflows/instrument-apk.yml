@@ -56,6 +56,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - name: Check out the shared charcoal presentation contract
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/android-NDK
+          ref: 38d6899706d855201239d86e1629e2620c0e8821
+          path: .charcoal
+          persist-credentials: false
+      - name: Materialize pinned charcoal launch resources
+        run: cp -R .charcoal/native/presentation/res/. ${{ matrix.app }}/app/src/main/res/
       - name: Check out canonical shared font
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -144,18 +153,16 @@ jobs:
           repository: isomorphisms/ai-ci
           ref: cfd051c54c200728f658a7cb3cd7828aa5992d8a
           path: .ai-ci-font
-      - name: Acquire authenticated compiled Grease for native-frame acceptance
+      - name: Rebuild the digest-pinned Grease runtime for native-frame acceptance
+        uses: isomorphisms/fastchat/.github/actions/pinned-grease@416775d6a717211c091c566ceae32426e086127a
+      - name: Assemble and check Grease for native-frame acceptance
         shell: sh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           mkdir -p .grease/bin
-          gh api repos/dilapidated-shed/grease/actions/artifacts/12192502970/zip > "$RUNNER_TEMP/conway-grease.zip"
-          printf '%s  %s\n' 295329ec3bb419d90364fcb5937eafe4306b03f68b7aaa63089dadde8082ffb5 "$RUNNER_TEMP/conway-grease.zip" | sha256sum -c -
-          unzip -p "$RUNNER_TEMP/conway-grease.zip" _bin/cxx-asan/ysh > .grease/bin/ysh
+          cp grease/_bin/cxx-asan/ysh .grease/bin/ysh
           curl --fail --location --silent --show-error \
-            https://github.com/isomorphisms/grease/releases/download/tablet-aarch64-9b3dc8904891/grease-aarch64-termux.tar.gz \
+            https://github.com/dilapidated-shed/grease/releases/download/tablet-aarch64-9b3dc8904891/grease-aarch64-termux.tar.gz \
             --output "$RUNNER_TEMP/conway-launcher.tar.gz"
           printf '%s  %s\n' 3ddb962ef313e528e525fa03518f494577e921c2201ecb49f7a11f2fbf4e82b2 "$RUNNER_TEMP/conway-launcher.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/conway-launcher.tar.gz" -C .grease ./bin/grease
