@@ -36,6 +36,7 @@ sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 version_code=1
 version_name=0.1.0
 if [ "$utility_name" = accelerometer ]; then version_code=2; version_name=0.2.1; fi
+if [ "$utility_name" = ambient-light ]; then version_code=2; version_name=0.1.1; fi
 if [ -z "$sdk_root" ]; then
     echo "ANDROID_HOME or ANDROID_SDK_ROOT is required" >&2
     exit 2
@@ -72,13 +73,19 @@ debug_output_dir="$project_dir/app/build/outputs/apk/debug"
 distribution_output_dir="$project_dir/app/build/outputs/apk/distribution"
 mkdir -p "$staging_dir" "$debug_output_dir" "$distribution_output_dir"
 
+instrument_flags="-DINSTRUMENT_KIND=$instrument_kind"
+if [ "$utility_name" = ambient-light ]; then
+    make -f "$accelerometer_dir/../instrument/light.mk" light-tests BUILD="$work_dir"
+    instrument_flags="$instrument_flags -I$work_dir"
+fi
+
 compile_abi() {
     abi=$1
     sources="$source_name"
     if [ "$instrument_kind" = 0 ]; then sources="$sources accelerometer/android/android_accelerometer.c"; fi
     make -f "$accelerometer_dir/../icky/Android.mk" native \
         PROFILE=accelerometer ABI="$abi" NDK="$ndk_root" \
-        SOURCE_accelerometer="$sources" EXTRA_CFLAGS="-DINSTRUMENT_KIND=$instrument_kind" \
+        SOURCE_accelerometer="$sources" EXTRA_CFLAGS="$instrument_flags" \
         INCLUDE_accelerometer="-I$project_dir/model -I$project_dir/app/src/main/c -I$accelerometer_dir/model -I$accelerometer_dir/android -I${SUBPIXEL_ROOT:-$accelerometer_dir/../.subpixel}/subpixel/include" \
         BUILD="$work_dir/objects/$abi" OUT="$staging_dir/lib/$abi/lib$native_library.so"
 }
