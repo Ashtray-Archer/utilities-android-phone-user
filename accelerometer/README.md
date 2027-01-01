@@ -93,3 +93,11 @@ No special Android permission is required for the ordinary accelerometer.
 ## Cross-project Android boundary
 
 The reusable NDK ASensorManager adapter now has its canonical generic copy in [isomorphisms/android-NDK](https://github.com/isomorphisms/android-NDK/tree/android-NDK/native/sensors/accelerometer). This repository remains canonical for its compact model, CLI, NativeActivity screen, and device evidence.
+
+## Release identity and unsigned builds
+
+The [manifest](app/src/main/AndroidManifest.xml) owns the Android version for both APK and AAB. Increment the code for each new release. Use an app-specific tag matching the manifest, such as `accelerometer-native-v0.3.0`. The package workflow checks the tag and reads the versions back from all five APKs and the bundle.
+
+For a source build, run GNU Make in this directory with `-f fdroid.mk unsigned`. Set `AICI` and `ICK` to absolute checkout paths at the pinned commits, with the GCC submodule initialized. Set `ANDROID_HOME` and `ANDROID_NDK_ROOT` as for a regular build. The `preflight` target checks all three pairs of GNU assemblers and linkers before GCC materialization. Install the Debian packages binutils-arm-linux-gnueabi, binutils-aarch64-linux-gnu and binutils-x86-64-linux-gnu or place their binaries on PATH. The patch affects only a temporary copy of the pinned compiler recipe. ICK compiles maintained C and the NDK assembles and links the app.
+
+With qualified stages already available, `build-apk.sh --unsigned` produces `app/build/outputs/apk/unsigned/accelerometer.apk`. The optional `build-bundle.sh --unsigned` consumes that APK. Both keep their outputs separate from signed packages. Publishing and signing are separate operations.

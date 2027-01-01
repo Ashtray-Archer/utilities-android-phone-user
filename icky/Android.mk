@@ -54,7 +54,7 @@ ifneq ($(filter $(PROFILE),accelerometer picker),)
 OBJECTS += $(BUILD)/upstream/native_app_glue.o
 endif
 ifeq ($(PROFILE),accelerometer)
-LINK_FLAGS += -Wl,-u,ANativeActivity_onCreate
+LINK_FLAGS += -Wl,-u,ANativeActivity_onCreate -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384
 endif
 ifeq ($(PROFILE),hardware)
 COMMON = -std=c17 -O2 -fPIC

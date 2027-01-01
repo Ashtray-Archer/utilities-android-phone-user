@@ -2,6 +2,11 @@
 set -eu
 
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "$#:${1:-}" in
+    0:) unsigned=no ;;
+    1:--unsigned) unsigned=yes ;;
+    *) echo 'usage: build-apk.sh [--unsigned]' >&2; exit 2 ;;
+esac
 sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 if [ -z "$sdk_root" ]; then
     echo "ANDROID_HOME or ANDROID_SDK_ROOT is required" >&2
@@ -61,38 +66,38 @@ compiled_resources="$work_dir/compiled-resources.zip"
     --manifest "$project_dir/app/src/main/AndroidManifest.xml" \
     --min-sdk-version 26 \
     --target-sdk-version 36 \
-    --version-code 1 \
-    --version-name 0.1.0 \
     -o "$base_apk" \
     "$compiled_resources"
 
-keystore=${ANDROID_KEYSTORE:-}
-keystore_password=${ANDROID_KEYSTORE_PASSWORD:-wegert-debug}
-key_password=${ANDROID_KEY_PASSWORD:-$keystore_password}
-key_alias=${ANDROID_KEY_ALIAS:-wegert-debug}
-expected_signer_sha256=${ANDROID_EXPECTED_CERT_SHA256:-DE:9B:1D:47:C5:A6:5E:6D:46:A2:04:B7:9D:D9:EE:56:6B:9D:3C:98:32:BA:81:EB:C4:21:3D:33:92:E9:2F:F9}
+prepare_signing() {
+    keystore=${ANDROID_KEYSTORE:-}
+    keystore_password=${ANDROID_KEYSTORE_PASSWORD:-wegert-debug}
+    key_password=${ANDROID_KEY_PASSWORD:-$keystore_password}
+    key_alias=${ANDROID_KEY_ALIAS:-wegert-debug}
+    expected_signer_sha256=${ANDROID_EXPECTED_CERT_SHA256:-DE:9B:1D:47:C5:A6:5E:6D:46:A2:04:B7:9D:D9:EE:56:6B:9D:3C:98:32:BA:81:EB:C4:21:3D:33:92:E9:2F:F9}
 
-if [ -z "$keystore" ]; then
-    echo "ANDROID_KEYSTORE is required; refusing to generate a throwaway APK signer" >&2
-    exit 2
-fi
-if [ ! -f "$keystore" ]; then
-    echo "missing Android signing keystore: $keystore" >&2
-    exit 2
-fi
+    if [ -z "$keystore" ]; then
+        echo "ANDROID_KEYSTORE is required; refusing to generate a throwaway APK signer" >&2
+        exit 2
+    fi
+    if [ ! -f "$keystore" ]; then
+        echo "missing Android signing keystore: $keystore" >&2
+        exit 2
+    fi
 
-signer_sha256=$(
-    keytool -list -v \
-        -keystore "$keystore" \
-        -storepass "$keystore_password" \
-        -alias "$key_alias" 2>/dev/null |
-        sed -n 's/^[[:space:]]*SHA256: //p' |
-        head -n 1
-)
-if [ "$signer_sha256" != "$expected_signer_sha256" ]; then
-    echo "unexpected Android test signer: ${signer_sha256:-missing}" >&2
-    exit 2
-fi
+    signer_sha256=$(
+        keytool -list -v \
+            -keystore "$keystore" \
+            -storepass "$keystore_password" \
+            -alias "$key_alias" 2>/dev/null |
+            sed -n 's/^[[:space:]]*SHA256: //p' |
+            head -n 1
+    )
+    if [ "$signer_sha256" != "$expected_signer_sha256" ]; then
+        echo "unexpected Android test signer: ${signer_sha256:-missing}" >&2
+        exit 2
+    fi
+}
 
 sign_apk() {
     input_apk=$1
@@ -136,12 +141,27 @@ package_apk() {
     cp "$base_apk" "$unsigned_apk"
     (
         cd "$package_staging"
-        zip -0 -q -r "$unsigned_apk" lib
+        export LC_ALL=C TZ=UTC
+        chmod 644 lib/*/libaccelerometer.so
+        touch -t 200001010000 lib/*/libaccelerometer.so
+        zip -0 -X -q "$unsigned_apk" lib/*/libaccelerometer.so
     )
 
     "$build_tools/zipalign" -f -P 16 4 "$unsigned_apk" "$aligned_apk"
-    sign_apk "$aligned_apk" "$output_apk" "$label"
+    if [ "$unsigned" = yes ]; then
+        cp "$aligned_apk" "$output_apk"
+    else
+        sign_apk "$aligned_apk" "$output_apk" "$label"
+    fi
 }
+
+if [ "$unsigned" = yes ]; then
+    unsigned_dir="$project_dir/app/build/outputs/apk/unsigned"
+    mkdir -p "$unsigned_dir"
+    package_apk universal "$unsigned_dir/accelerometer.apk" yes arm64-v8a armeabi-v7a x86_64
+    exit 0
+fi
+prepare_signing
 
 # Preserve the existing universal debug artifact for exact-head testing.
 package_apk \
