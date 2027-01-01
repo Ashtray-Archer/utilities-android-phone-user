@@ -3,6 +3,7 @@ name: accelerometer native packages
 on:
   push:
     branches: [accelerometer/native-apk]
+    tags: ['accelerometer-native-v*']
     paths:
       - 'accelerometer/**'
       - 'geometry/**'
@@ -114,6 +115,9 @@ jobs:
         run: |
           ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" \
             sh accelerometer/build-bundle.sh
+
+      - name: Compare APK and bundle versions with the manifest and release tag
+        run: make -f accelerometer/tests/release.mk verify
 
       - name: Verify declared source producers
         uses: isomorphisms/ai-ci@4ea071a96239f3a29ca6d98454feb59947d87cfe

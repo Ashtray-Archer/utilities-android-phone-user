@@ -2,6 +2,11 @@
 set -eu
 
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "$#:${1:-}" in
+    0:) unsigned=no ;;
+    1:--unsigned) unsigned=yes ;;
+    *) echo 'usage: build-bundle.sh [--unsigned]' >&2; exit 2 ;;
+esac
 sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 if [ -z "$sdk_root" ]; then
     echo "ANDROID_HOME or ANDROID_SDK_ROOT is required" >&2
@@ -24,6 +29,10 @@ strip_tool="$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 platform_jar="$sdk_root/platforms/android-36/android.jar"
 source_apk="$project_dir/app/build/outputs/apk/debug/app-debug.apk"
 output_dir="$project_dir/app/build/outputs/bundle/distribution"
+if [ "$unsigned" = yes ]; then
+    source_apk="$project_dir/app/build/outputs/apk/unsigned/accelerometer.apk"
+    output_dir="$project_dir/app/build/outputs/bundle/unsigned"
+fi
 output_aab="$output_dir/accelerometer.aab"
 
 for required in "$strip_tool" "$platform_jar" "$source_apk"; do
@@ -36,7 +45,7 @@ command -v java >/dev/null 2>&1 || {
     echo "java is required for bundletool" >&2
     exit 2
 }
-command -v jarsigner >/dev/null 2>&1 || {
+[ "$unsigned" = yes ] || command -v jarsigner >/dev/null 2>&1 || {
     echo "jarsigner is required to sign the app bundle" >&2
     exit 2
 }
@@ -60,8 +69,6 @@ mkdir -p "$proto_dir" "$module_dir/manifest" "$module_dir/lib" "$output_dir"
     --manifest "$project_dir/app/src/main/AndroidManifest.xml" \
     --min-sdk-version 26 \
     --target-sdk-version 36 \
-    --version-code 1 \
-    --version-name 0.1.0 \
     -o "$proto_apk" \
     "$compiled_resources"
 
@@ -88,6 +95,12 @@ done
 java -jar "$bundletool_jar" build-bundle \
     --modules="$base_zip" \
     --output="$unsigned_aab"
+
+if [ "$unsigned" = yes ]; then
+    java -jar "$bundletool_jar" validate --bundle="$unsigned_aab"
+    cp "$unsigned_aab" "$output_aab"
+    exit 0
+fi
 
 keystore=${ANDROID_KEYSTORE:-}
 keystore_password=${ANDROID_KEYSTORE_PASSWORD:-wegert-debug}

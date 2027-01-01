@@ -1,0 +1,16 @@
+--- a/ick-android/Makefile
++++ b/ick-android/Makefile
+@@ -91 +91,9 @@
+-$(ICK_BUILD)/objects/Makefile: $(ICK_BUILD)/source/.materialized
++TARGET_AS ?= $(shell command -v $(GNU_TARGET)-as)
++TARGET_LD ?= $(shell command -v $(GNU_TARGET)-ld)
++
++.PHONY: check-binutils
++check-binutils:
++	@test -x "$(TARGET_AS)" && "$(TARGET_AS)" --version >/dev/null || { echo "Missing executable $(GNU_TARGET)-as" >&2; exit 1; }
++	@test -x "$(TARGET_LD)" && "$(TARGET_LD)" --version >/dev/null || { echo "Missing executable $(GNU_TARGET)-ld" >&2; exit 1; }
++
++$(ICK_BUILD)/objects/Makefile: $(ICK_BUILD)/source/.materialized | check-binutils
+@@ -93 +101 @@
+-	cd "$(ICK_BUILD)/objects" && CFLAGS="$(BOOTSTRAP_CFLAGS)" CXXFLAGS="$(BOOTSTRAP_CXXFLAGS)" "$(ICK_MATERIALIZED)/configure" --target="$(GNU_TARGET)" --prefix="$(ICK_STAGE)" --with-as="/usr/bin/$(GNU_TARGET)-as" --with-ld="/usr/bin/$(GNU_TARGET)-ld" --enable-languages=c --disable-bootstrap --disable-multilib --disable-nls --disable-shared --disable-threads --without-headers --disable-libatomic --disable-libgomp --disable-libquadmath --disable-libssp --disable-libvtv --without-isl --without-zstd
++	cd "$(ICK_BUILD)/objects" && CFLAGS="$(BOOTSTRAP_CFLAGS)" CXXFLAGS="$(BOOTSTRAP_CXXFLAGS)" "$(ICK_MATERIALIZED)/configure" --target="$(GNU_TARGET)" --prefix="$(ICK_STAGE)" --with-as="$(abspath $(TARGET_AS))" --with-ld="$(abspath $(TARGET_LD))" --enable-languages=c --disable-bootstrap --disable-multilib --disable-nls --disable-shared --disable-threads --without-headers --disable-libatomic --disable-libgomp --disable-libquadmath --disable-libssp --disable-libvtv --without-isl --without-zstd
